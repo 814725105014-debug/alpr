@@ -24,6 +24,34 @@ default, and for **license plate detection**, we
 use [open-image-models](https://github.com/ankandrew/open-image-models). However, you can integrate any OCR or detection
 model of your choice.
 
+## 📹 VISION AI: live camera and dashboard
+
+`fast-alpr` itself only reads images. The `vision_ai` package adds live cameras, plate confirmation,
+an entry log and a dashboard.
+
+```bash
+pip install -e ".[dashboard]"
+python -m vision_ai --source demo                  # try it with no camera
+python -m vision_ai --source 192.168.1.7:8080      # Android phone running "IP Webcam"
+python -m vision_ai --source 0 --check             # only test that the camera opens
+```
+
+Open <http://localhost:8000>. Use `--host 0.0.0.0` to open the dashboard from another device on the same Wi-Fi
+(there is no login, so use trusted networks only).
+
+| Camera | Address to enter |
+|---|---|
+| Phone with IP Webcam (Android) | `192.168.1.7:8080` (shown in the app after *Start server*) |
+| Phone with DroidCam | `192.168.1.7:4747` |
+| USB / laptop webcam | `0` (then `1`, `2`) |
+| CCTV / IP camera | `rtsp://user:password@192.168.1.20:554/stream1` |
+| Video file (loops) | `C:\clips\gate.mp4` |
+| No camera | `demo` |
+
+You can also change the camera from the dashboard (Camera button, with a Test connection check).
+Entries and plate photos are saved in `data/`. Design notes: [`docs/vision-ai-architecture.md`](docs/vision-ai-architecture.md),
+tests: [`docs/vision-ai-testing.md`](docs/vision-ai-testing.md).
+
 ## 📋 Table of Contents
 
 * [✨ Features](#-features)

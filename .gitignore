@@ -220,3 +220,6 @@ tensorboard/
 *.plan
 trt_engine_cache/
 tensorrt/
+
+# VISION AI runtime data (database, plate snapshots)
+data/

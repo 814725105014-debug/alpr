@@ -1,0 +1,223 @@
+"""Camera sources: USB webcam, IP Webcam / DroidCam (HTTP MJPEG), RTSP, video files, demo."""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+log = logging.getLogger("vision_ai.source")
+
+DEMO = "demo"
+# Make FFmpeg-backed capture fail fast instead of hanging for a minute on a dead camera.
+os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|timeout;5000000")
+
+_HOST_PORT = re.compile(r"^(\d{1,3}(?:\.\d{1,3}){3})(?::(\d{2,5}))?$")
+
+
+def normalize_source(raw: str | int) -> str | int:
+    """Turn what a person types into something OpenCV can open.
+
+    - "0", "1"                  -> USB webcam index
+    - "192.168.1.7"             -> http://192.168.1.7:8080/video  (Android "IP Webcam" app)
+    - "192.168.1.7:4747"        -> http://192.168.1.7:4747/video  (DroidCam)
+    - "http://host:8080"        -> http://host:8080/video  (bare root gets /video)
+    - rtsp://, http://, files   -> unchanged
+    """
+    if isinstance(raw, int):
+        return raw
+    text = str(raw).strip()
+    if text.isdigit():
+        return int(text)
+    match = _HOST_PORT.match(text)
+    if match:
+        return f"http://{match.group(1)}:{match.group(2) or 8080}/video"
+    if re.match(r"^https?://[^/]+/?$", text):
+        return text.rstrip("/") + "/video"
+    return text
+
+
+def describe_source(source: str | int) -> str:
+    """Short label for the UI. Credentials in URLs are never shown."""
+    if isinstance(source, int):
+        return f"USB camera {source}"
+    if source == DEMO:
+        return "Demo clip"
+    return re.sub(r"//[^/@]*@", "//", source)
+
+
+def _demo_frame() -> np.ndarray:
+    """A still scene with a plate, used when no camera is available."""
+    here = Path(__file__).resolve().parent.parent / "assets" / "test_image.png"
+    img = cv2.imread(str(here)) if here.exists() else None
+    if img is None:
+        img = np.full((360, 640, 3), 40, np.uint8)
+        cv2.putText(img, "VISION AI DEMO", (150, 190), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 2)
+    return img
+
+
+@dataclass
+class SourceStatus:
+    source: str
+    connected: bool
+    fps: float
+    width: int
+    height: int
+    error: str | None
+    frames: int
+
+
+class CameraSource:
+    """Reads a camera on a background thread and always keeps the newest frame.
+
+    Dropping stale frames is deliberate: ALPR is slower than the camera, and an old frame is
+    worth less than the current one. Reconnects with backoff when the stream drops.
+    """
+
+    def __init__(self, source: str | int) -> None:
+        self.raw = source
+        self.source = normalize_source(source)
+        self.label = describe_source(self.source)
+        self._frame: np.ndarray | None = None
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._connected = False
+        self._error: str | None = None
+        self._frames = 0
+        self._fps = 0.0
+        self._size = (0, 0)
+
+    # ---- lifecycle -------------------------------------------------------------------------
+    def start(self) -> CameraSource:
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="camera-source", daemon=True)
+        self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=3)
+
+    # ---- reads -----------------------------------------------------------------------------
+    def latest(self) -> np.ndarray | None:
+        with self._lock:
+            return None if self._frame is None else self._frame.copy()
+
+    def status(self) -> SourceStatus:
+        with self._lock:
+            return SourceStatus(
+                source=self.label,
+                connected=self._connected,
+                fps=round(self._fps, 1),
+                width=self._size[0],
+                height=self._size[1],
+                error=self._error,
+                frames=self._frames,
+            )
+
+    # ---- internals -------------------------------------------------------------------------
+    def _set(self, frame: np.ndarray | None, *, connected: bool, error: str | None = None) -> None:
+        with self._lock:
+            if frame is not None:
+                self._frame = frame
+                self._frames += 1
+                self._size = (frame.shape[1], frame.shape[0])
+            self._connected = connected
+            self._error = error
+
+    def _run(self) -> None:
+        if self.source == DEMO:
+            self._run_demo()
+            return
+        backoff = 1.0
+        while not self._stop.is_set():
+            cap = cv2.VideoCapture(self.source)
+            if not cap.isOpened():
+                cap.release()
+                self._set(None, connected=False, error="Cannot open camera. Check address and network.")
+                self._stop.wait(backoff)
+                backoff = min(backoff * 2, 10.0)
+                continue
+            backoff = 1.0
+            self._read_loop(cap)
+            cap.release()
+        self._set(None, connected=False)
+
+    def _read_loop(self, cap: cv2.VideoCapture) -> None:
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        is_file = isinstance(self.source, str) and Path(self.source).is_file()
+        file_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+        stamps: list[float] = []
+        failures = 0
+        while not self._stop.is_set():
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                if is_file:  # loop video files so they can be used as a repeatable test feed
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                    continue
+                failures += 1
+                if failures > 20:
+                    self._set(None, connected=False, error="Stream lost. Reconnecting...")
+                    return
+                time.sleep(0.05)
+                continue
+            failures = 0
+            self._set(frame, connected=True)
+            now = time.time()
+            stamps = [t for t in stamps if now - t < 2.0] + [now]
+            if len(stamps) > 1:
+                self._fps = (len(stamps) - 1) / max(stamps[-1] - stamps[0], 1e-6)
+            if is_file:
+                self._stop.wait(1.0 / file_fps)
+
+    def _run_demo(self) -> None:
+        frame = _demo_frame()
+        stamps: list[float] = []
+        while not self._stop.is_set():
+            self._set(frame.copy(), connected=True)
+            now = time.time()
+            stamps = [t for t in stamps if now - t < 2.0] + [now]
+            if len(stamps) > 1:
+                self._fps = (len(stamps) - 1) / max(stamps[-1] - stamps[0], 1e-6)
+            self._stop.wait(1 / 15)
+
+
+def check_source(source: str | int, timeout: float = 8.0) -> dict:
+    """One-shot connectivity test used by `--check` and the dashboard's Test button."""
+    cam = CameraSource(source).start()
+    deadline = time.time() + timeout
+    try:
+        while time.time() < deadline:
+            st = cam.status()
+            if st.connected and st.frames >= 3:
+                time.sleep(0.6)
+                st = cam.status()
+                return {
+                    "ok": True,
+                    "source": st.source,
+                    "width": st.width,
+                    "height": st.height,
+                    "fps": st.fps,
+                    "error": None,
+                }
+            time.sleep(0.1)
+        st = cam.status()
+        return {
+            "ok": False,
+            "source": st.source,
+            "width": st.width,
+            "height": st.height,
+            "fps": st.fps,
+            "error": st.error or "No frames received before the timeout.",
+        }
+    finally:
+        cam.stop()

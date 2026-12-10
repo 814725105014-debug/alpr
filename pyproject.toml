@@ -40,7 +40,11 @@ dependencies = [
     "opencv-python-headless>=4.9.0.80",
 ]
 
+[project.scripts]
+vision-ai = "vision_ai.__main__:main"
+
 [project.optional-dependencies]
+dashboard = ["fastapi>=0.110", "uvicorn>=0.30"]
 onnx = ["onnxruntime>=1.19.2"]
 onnx-gpu = ["onnxruntime-gpu>=1.19.2"]
 onnx-openvino = ["onnxruntime-openvino>=1.19.2"]
@@ -48,7 +52,7 @@ onnx-directml = ["onnxruntime-directml>=1.19.2"]
 onnx-qnn = ["onnxruntime-qnn>=1.19.2"]
 
 [dependency-groups]
-test = ["pytest"]
+test = ["pytest", "httpx"]
 dev = [
     "mypy",
     "ruff",
@@ -68,6 +72,12 @@ default-groups = [
     "dev",
     "docs",
 ]
+
+[tool.hatch.build.targets.wheel]
+packages = ["fast_alpr", "vision_ai"]
+
+[tool.pytest.ini_options]
+testpaths = ["test", "tests"]
 
 [build-system]
 requires = ["hatchling"]
