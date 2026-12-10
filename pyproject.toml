@@ -1,7 +1,7 @@
 [project]
 name = "fast-alpr"
 version = "0.4.0"
-description = "Fast Automatic License Plate Recognition."
+description = "VISION AI - Fast Automatic License Plate Recognition (based on fast-alpr)."
 authors = [{ name = "ankandrew", email = "61120139+ankandrew@users.noreply.github.com" }]
 requires-python = ">=3.10,<4.0"
 readme = "README.md"

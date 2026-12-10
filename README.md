@@ -1,4 +1,6 @@
-# FastALPR
+# VISION AI
+
+> **VISION AI** is the SRM TRP ANPR engine, built on the open-source [FastALPR](https://github.com/ankandrew/fast-alpr) project by ankandrew (MIT License).
 
 [![Actions status](https://github.com/ankandrew/fast-alpr/actions/workflows/test.yaml/badge.svg)](https://github.com/ankandrew/fast-alpr/actions)
 [![Actions status](https://github.com/ankandrew/fast-alpr/actions/workflows/release.yaml/badge.svg)](https://github.com/ankandrew/fast-alpr/actions)
@@ -14,7 +16,7 @@
 
 [![ALPR Demo Animation](https://raw.githubusercontent.com/ankandrew/fast-alpr/f672fbbec2ddf86aabfc2afc0c45d1fa7612516c/assets/alpr.gif)](https://youtu.be/-TPJot7-HTs?t=652)
 
-**FastALPR** is a high-performance, customizable Automatic License Plate Recognition (ALPR) system. We offer fast and
+**VISION AI** is a high-performance, customizable Automatic License Plate Recognition (ALPR) system. We offer fast and
 efficient ONNX models by default, but you can easily swap in your own models if needed.
 
 For Optical Character Recognition (**OCR**), we use [fast-plate-ocr](https://github.com/ankandrew/fast-plate-ocr) by

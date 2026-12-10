@@ -1,6 +1,6 @@
-site_name: FastALPR
+site_name: VISION AI
 site_author: ankandrew
-site_description: Fast ALPR.
+site_description: VISION AI - Fast ALPR for SRM TRP.
 repo_url: https://github.com/ankandrew/fast-alpr
 theme:
   name: material
