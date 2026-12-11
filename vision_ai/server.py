@@ -1,130 +1,542 @@
-"""FastAPI app: live MJPEG video, event stream, entry log API and the dashboard page."""
+"""FastAPI app: authenticated dashboard API, live MJPEG video, server-sent events.
 
-from __future__ import annotations
+Security model (see docs/vision-ai-security.md):
+- every route except `/`, `/api/login` and `/api/health` needs a signed-in user;
+- roles: security < operator < admin (see vision_ai.auth);
+- session cookie is HttpOnly + SameSite=Strict; state-changing requests must also carry the
+  `X-VisionAI: 1` header, which a cross-site form or image tag cannot add (CSRF defence);
+- cameras can only be added by admins and must pass vision_ai.cameras.validate_source; the
+  browser never receives a camera's credentials;
+- images are served by event id + kind, never by a path from the client.
+"""
+# pylint: disable=import-outside-toplevel  # heavy/optional modules load only when needed
 
 import asyncio
+import csv
+import io
 import json
 import queue
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import Annotated, Literal
 
 import cv2
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
-from pydantic import BaseModel
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field, ValidationError
 
-from vision_ai.engine import Engine
-from vision_ai.locker import LockConfig
+from vision_ai import models as model_registry
+from vision_ai.auth import (
+    LoginThrottle,
+    dummy_verify,
+    has_role,
+    hash_password,
+    new_token,
+    token_hash,
+    verify_password,
+)
+from vision_ai.cameras import CameraSourceError, redact, validate_source
+from vision_ai.config import CameraConfig, LineConfig
+from vision_ai.db import DIRECTIONS, EventQuery, start_of_day
+from vision_ai.detectors import VEHICLE_TYPES
+from vision_ai.engine import Engine, public_event
+from vision_ai.evidence import KINDS, RetentionWorker
+from vision_ai.metrics import SystemMonitor
+from vision_ai.plates import normalize
 from vision_ai.source import check_source
-from vision_ai.store import EntryStore
 
 STATIC = Path(__file__).resolve().parent / "static"
+COOKIE = "vai_session"
+CSRF_HEADER = "x-visionai"
 
 
-class SourceBody(BaseModel):
-    source: str
+# ---- request bodies ------------------------------------------------------------------------
+class LoginBody(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=256)
 
 
-class SettingsBody(BaseModel):
-    min_reads: int | None = None
-    cooldown_s: float | None = None
-    min_confidence: float | None = None
-    require_valid: bool | None = None
+class ReviewBody(BaseModel):
+    action: Literal["confirm", "correct", "reject"]
+    plate: str | None = Field(None, max_length=16)
+    direction: Literal["IN", "OUT", "UNKNOWN"] | None = None
+    vehicle_type: str | None = Field(None, max_length=32)
+    note: str = Field("", max_length=500)
 
 
-def _start_of_day() -> float:
-    t = time.localtime()
-    return time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
+class CameraBody(BaseModel):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$")
+    name: str = Field(min_length=1, max_length=60)
+    source: str | None = Field(None, max_length=500)  # omit to keep the stored address
+    mode: Literal["in", "out", "line"] = "line"
+    line: LineConfig | None = None
+    enabled: bool = True
 
 
-def create_app(engine: Engine, store: EntryStore) -> FastAPI:
-    app = FastAPI(title="VISION AI", version="0.1.0")
+class SourceTestBody(BaseModel):
+    source: str = Field(min_length=1, max_length=500)
 
+
+class UserBody(BaseModel):
+    username: str = Field(pattern=r"^[A-Za-z0-9_.-]{3,32}$")
+    password: str | None = Field(None, max_length=256)
+    role: Literal["admin", "operator", "security"] = "security"
+    disabled: bool = False
+
+
+def create_app(  # noqa: PLR0915 - route definitions share the app's closures
+    engine: Engine,
+    *,
+    data_dir: Path = Path("data"),
+    secure_cookies: bool = False,
+    retention: RetentionWorker | None = None,
+) -> FastAPI:
+    db = engine.db
+    throttle = LoginThrottle()
+    monitor = SystemMonitor(Path(data_dir))
+    usage_cache = {"at": 0.0, "bytes": 0}
+    app = FastAPI(
+        title="VISION AI", version="0.2.0", docs_url=None, redoc_url=None, openapi_url=None
+    )
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        unsafe = request.method not in ("GET", "HEAD", "OPTIONS")
+        if unsafe and request.headers.get(CSRF_HEADER) != "1":
+            return JSONResponse({"detail": "Missing X-VisionAI header."}, status_code=403)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+            "script-src 'self' 'unsafe-inline'; connect-src 'self'; "
+            "frame-ancestors 'none'; base-uri 'none'"
+        )
+        if request.url.path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
+
+    # ---- auth helpers -----------------------------------------------------------------------
+    def client_of(request: Request) -> str:
+        return request.client.host if request.client else ""
+
+    def current_user(request: Request) -> dict:
+        token = request.cookies.get(COOKIE)
+        user = db.session_user(token_hash(token)) if token else None
+        if not user:
+            raise HTTPException(401, "Please sign in.")
+        return user
+
+    def need(role: str):
+        def dep(user: Annotated[dict, Depends(current_user)]) -> dict:
+            if not has_role(user["role"], role):
+                raise HTTPException(403, f"This needs the {role} role.")
+            return user
+
+        return dep
+
+    Security = Annotated[dict, Depends(need("security"))]  # noqa: N806 (type aliases)
+    Operator = Annotated[dict, Depends(need("operator"))]  # noqa: N806
+    Admin = Annotated[dict, Depends(need("admin"))]  # noqa: N806
+
+    def audit(user: dict, action: str, request: Request, **detail) -> None:
+        db.audit(user["username"], action, detail, client_of(request))
+
+    # ---- pages and session ------------------------------------------------------------------
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
         return (STATIC / "index.html").read_text(encoding="utf-8")
 
+    @app.get("/api/health")
+    def health() -> dict:
+        return {"ok": True, "users_configured": db.count_users() > 0}
+
+    @app.post("/api/login")
+    def login(body: LoginBody, request: Request, response: Response) -> dict:
+        client = client_of(request)
+        keys = (f"u:{body.username.lower()}", f"c:{client}")
+        wait = throttle.blocked(*keys)
+        if wait > 0:
+            raise HTTPException(
+                429, f"Too many failed attempts. Try again in {int(wait // 60) + 1} min."
+            )
+        user = db.get_user(body.username)
+        if not user:
+            dummy_verify(body.password)
+        ok = (
+            user is not None
+            and not user["disabled"]
+            and verify_password(body.password, user["password_hash"])
+        )
+        if not ok or user is None:
+            throttle.failure(*keys)
+            db.audit(body.username, "login_failed", {}, client)
+            raise HTTPException(401, "Wrong username or password.")
+        throttle.success(*keys)
+        token, hashed = new_token()
+        ttl = engine.settings.security.session_hours * 3600
+        db.create_session(hashed, user["username"], ttl, client)
+        db.audit(user["username"], "login", {}, client)
+        response.set_cookie(
+            COOKIE,
+            token,
+            max_age=int(ttl),
+            httponly=True,
+            samesite="strict",
+            secure=secure_cookies,
+            path="/",
+        )
+        return {"username": user["username"], "role": user["role"]}
+
+    @app.post("/api/logout")
+    def logout(request: Request, response: Response) -> dict:
+        token = request.cookies.get(COOKIE)
+        if token:
+            db.delete_session(token_hash(token))
+        response.delete_cookie(COOKIE, path="/")
+        return {"ok": True}
+
+    @app.get("/api/me")
+    def me(user: Security) -> dict:
+        return user
+
+    # ---- status -----------------------------------------------------------------------------
     @app.get("/api/status")
-    def status() -> dict:
-        src = engine.source.status() if engine.source else None
-        cfg = engine.locker.config
+    def status(user: Security) -> dict:
+        if time.time() - usage_cache["at"] > 60:
+            usage_cache["bytes"], usage_cache["at"] = engine.evidence.usage_bytes(), time.time()
+        out = engine.status()
+        out["system"] = monitor.snapshot()
+        out["database"] = db.health()
+        out["storage"] = {
+            "evidence_bytes": usage_cache["bytes"],
+            "limit_bytes": engine.settings.storage.max_storage_gb * 1024**3,
+            "retention_last_run": retention.last_run if retention else None,
+        }
+        out["user"] = user
+        return out
+
+    # ---- events -----------------------------------------------------------------------------
+    def event_query(  # noqa: PLR0913 - FastAPI query parameters
+        plate: str = "",
+        start: float | None = None,
+        end: float | None = None,
+        direction: str | None = None,
+        vehicle_type: str | None = None,
+        status: str | None = None,
+        camera_id: str | None = None,
+        limit: int = Query(50, ge=1, le=1000),
+        offset: int = Query(0, ge=0),
+    ) -> EventQuery:
+        if direction and direction not in DIRECTIONS:
+            raise HTTPException(422, "direction must be IN, OUT or UNKNOWN")
+        if vehicle_type and vehicle_type not in VEHICLE_TYPES:
+            raise HTTPException(422, "unknown vehicle type")
+        return EventQuery(
+            plate[:16], start, end, direction, vehicle_type, status, camera_id, limit, offset
+        )
+
+    Q = Annotated[EventQuery, Depends(event_query)]  # noqa: N806
+
+    @app.get("/api/events")
+    def list_events(q: Q, _: Security) -> dict:
+        return {"items": [public_event(e) for e in db.list_events(q)], "total": db.count_events(q)}
+
+    @app.get("/api/events.csv")
+    def export_csv(q: Q, user: Security, request: Request) -> StreamingResponse:
+        audit(user, "export_csv", request, filters=q.__dict__)
+        cols = [
+            "id",
+            "ts_local",
+            "direction",
+            "vehicle_type",
+            "plate",
+            "plate_candidate",
+            "plate_raw",
+            "status",
+            "status_reason",
+            "ocr_confidence",
+            "min_char_confidence",
+            "det_confidence",
+            "vehicle_confidence",
+            "reads",
+            "agreement",
+            "format_valid",
+            "camera_id",
+            "track_id",
+            "direction_reason",
+            "model_version",
+            "reviewed_by",
+        ]
+
+        def rows() -> Iterator[str]:
+            buf = io.StringIO()
+            w = csv.writer(buf)
+            w.writerow(cols)
+            yield buf.getvalue()
+            for e in db.iter_events(q):
+                buf.seek(0)
+                buf.truncate()
+                e["ts_local"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(e["ts"]))
+                w.writerow([_csv_safe(e.get(c, "")) for c in cols])
+                yield buf.getvalue()
+
+        name = f"vision-ai-events-{time.strftime('%Y%m%d-%H%M')}.csv"
+        return StreamingResponse(
+            rows(),
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
+
+    @app.get("/api/events/{event_id}")
+    def get_event(event_id: str, _: Security) -> dict:
+        e = db.get_event(event_id)
+        if not e:
+            raise HTTPException(404, "Event not found")
+        out = public_event(e)
+        out["reviews"] = db.reviews_for(event_id)
+        return out
+
+    @app.get("/api/events/{event_id}/image/{kind}")
+    def event_image(event_id: str, kind: str, _: Security) -> FileResponse:
+        if kind not in KINDS:
+            raise HTTPException(404, "Unknown image kind")
+        e = db.get_event(event_id)
+        path = engine.evidence.resolve(e.get(f"{kind}_image")) if e else None
+        if not path:
+            raise HTTPException(404, "Image not available")
+        return FileResponse(
+            path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"}
+        )
+
+    @app.get("/api/plates/{plate}/history")
+    def plate_history(plate: str, _: Security) -> dict:
+        p = normalize(plate)[:16]
+        return {"plate": p, "items": [public_event(e) for e in db.plate_history(p)]}
+
+    @app.delete("/api/events/{event_id}")
+    def delete_event(event_id: str, user: Admin, request: Request) -> dict:
+        e = db.delete_event(event_id)
+        if not e:
+            raise HTTPException(404, "Event not found")
+        for kind in KINDS:
+            engine.evidence.delete(e.get(f"{kind}_image"))
+        audit(
+            user,
+            "delete_event",
+            request,
+            event_id=event_id,
+            plate=e["plate"] or e["plate_candidate"],
+        )
+        return {"ok": True}
+
+    # ---- review -----------------------------------------------------------------------------
+    @app.get("/api/review")
+    def review_queue(
+        _: Operator,
+        status: str = "pending",
+        limit: int = Query(50, ge=1, le=500),
+        offset: int = Query(0, ge=0),
+    ) -> dict:
+        q = EventQuery(status=status, limit=limit, offset=offset)
+        return {"items": [public_event(e) for e in db.list_events(q)], "total": db.count_events(q)}
+
+    @app.post("/api/events/{event_id}/review")
+    def review(event_id: str, body: ReviewBody, user: Operator, request: Request) -> dict:
+        e = db.get_event(event_id)
+        if not e:
+            raise HTTPException(404, "Event not found")
+        old_plate = e["plate"] or e["plate_candidate"]
+        fields: dict = {"reviewed_by": user["username"], "reviewed_at": time.time()}
+        if body.action == "reject":
+            fields.update(status="rejected", plate="")
+            new_plate = ""
+        else:
+            new_plate = (
+                normalize(body.plate)
+                if body.action == "correct" and body.plate
+                else e["plate_candidate"]
+            )
+            if not new_plate:
+                raise HTTPException(422, "Enter the plate number to confirm or correct.")
+            changed = new_plate != e["plate_candidate"]
+            fields.update(
+                status="corrected" if (body.action == "correct" and changed) else "confirmed",
+                plate=new_plate,
+            )
+        if body.direction and body.direction != e["direction"]:
+            fields["direction"] = body.direction
+            fields["direction_reason"] = f"set by {user['username']}"
+        if body.vehicle_type:
+            if body.vehicle_type not in VEHICLE_TYPES:
+                raise HTTPException(422, "unknown vehicle type")
+            fields["vehicle_type"] = body.vehicle_type
+        updated = db.update_event(event_id, fields)
+        db.add_review(
+            {
+                "event_id": event_id,
+                "action": body.action,
+                "old_plate": old_plate,
+                "new_plate": new_plate,
+                "old_status": e["status"],
+                "new_status": fields["status"],
+                "old_direction": e["direction"],
+                "new_direction": fields.get("direction", e["direction"]),
+                "old_vehicle_type": e["vehicle_type"],
+                "new_vehicle_type": fields.get("vehicle_type", e["vehicle_type"]),
+                "note": body.note,
+                "username": user["username"],
+            }
+        )
+        audit(
+            user, f"review_{body.action}", request, event_id=event_id, old=old_plate, new=new_plate
+        )
+        assert updated is not None
+        engine.publish({"type": "event_updated", "event": public_event(updated)})
+        return public_event(updated)
+
+    # ---- analytics --------------------------------------------------------------------------
+    @app.get("/api/analytics")
+    def analytics(_: Security, days: int = Query(7, ge=1, le=90)) -> dict:
+        return db.analytics(start_of_day(), days)
+
+    # ---- settings ---------------------------------------------------------------------------
+    @app.get("/api/settings")
+    def get_settings(_: Admin) -> dict:
         return {
-            "camera": src.__dict__ if src else None,
-            "engine": {
-                "infer_ms": round(engine.stats.infer_ms, 1),
-                "detect_fps": round(engine.stats.detect_fps, 1),
-                "reads": engine.stats.reads,
-                "last_read": engine.stats.last_read,
-                "uptime_s": int(time.time() - engine.stats.started),
-            },
-            "settings": {
-                "min_reads": cfg.min_reads,
-                "cooldown_s": cfg.cooldown_s,
-                "min_confidence": cfg.min_confidence,
-                "require_valid": cfg.require_valid,
+            "settings": engine.settings.model_dump(),
+            "vehicle_types": VEHICLE_TYPES,
+            "models": {
+                name: {
+                    "kind": spec.kind,
+                    "licence": spec.licence,
+                    "source": spec.source,
+                    "note": spec.note,
+                    "installed": _installed(name, engine.model_dir),
+                }
+                for name, spec in model_registry.REGISTRY.items()
             },
         }
 
-    @app.get("/api/entries")
-    def entries(limit: int = 100, q: str = "") -> list[dict]:
-        return store.list(limit=limit, query=q)
+    @app.put("/api/settings")
+    def put_settings(patch: dict, user: Admin, request: Request) -> dict:
+        try:
+            new = engine.settings.merged(patch)
+        except (ValidationError, ValueError) as exc:
+            raise HTTPException(422, _clean_error(exc)) from exc
+        engine.apply_settings(new, user["username"])
+        audit(user, "settings_changed", request, patch=patch)
+        return {"ok": True, "settings": new.model_dump()}
 
-    @app.get("/api/entries.csv")
-    def entries_csv() -> Response:
+    # ---- cameras ----------------------------------------------------------------------------
+    def camera_public(c: CameraConfig) -> dict:
+        d = c.model_dump()
+        d["address"] = redact(c.source)
+        d.pop("source")
+        return d
+
+    @app.get("/api/cameras")
+    def cameras(_: Security) -> list[dict]:
+        return [camera_public(c) for c in db.list_cameras()]
+
+    @app.post("/api/cameras")
+    def save_camera(body: CameraBody, user: Admin, request: Request) -> dict:
+        existing = db.get_camera(body.id)
+        if body.source is None and existing is None:
+            raise HTTPException(422, "A new camera needs an address.")
+        source = existing.source if (body.source is None and existing) else body.source
+        try:
+            source = validate_source(
+                source or "",
+                data_dir=Path(data_dir),
+                allowed_hosts=engine.settings.security.allowed_camera_hosts,
+            )
+            cam = CameraConfig(
+                id=body.id,
+                name=body.name,
+                source=source,
+                mode=body.mode,
+                line=body.line or (existing.line if existing else LineConfig()),
+                enabled=body.enabled,
+            )
+        except CameraSourceError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except ValidationError as exc:
+            raise HTTPException(422, _clean_error(exc)) from exc
+        db.save_camera(cam)
+        audit(
+            user, "camera_saved", request, camera=cam.id, address=redact(cam.source), mode=cam.mode
+        )
+        engine.reload_cameras()
+        return camera_public(cam)
+
+    @app.delete("/api/cameras/{camera_id}")
+    def delete_camera(camera_id: str, user: Admin, request: Request) -> dict:
+        if not db.delete_camera(camera_id):
+            raise HTTPException(404, "Camera not found")
+        audit(user, "camera_deleted", request, camera=camera_id)
+        engine.reload_cameras()
+        return {"ok": True}
+
+    @app.post("/api/cameras/test")
+    async def test_source(body: SourceTestBody, user: Admin, request: Request) -> dict:
+        try:
+            source = validate_source(
+                body.source,
+                data_dir=Path(data_dir),
+                allowed_hosts=engine.settings.security.allowed_camera_hosts,
+            )
+            from vision_ai.cameras import open_address  # noqa: PLC0415
+
+            address = open_address(source)
+        except CameraSourceError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        audit(user, "camera_test", request, address=redact(source))
+        result = await asyncio.to_thread(check_source, address, 10)
+        result["source"] = redact(source)
+        if result.get("error"):
+            result["error"] = str(result["error"]).replace(str(address), redact(source))
+        return result
+
+    @app.post("/api/cameras/{camera_id}/test")
+    async def test_camera(camera_id: str, user: Admin, request: Request) -> dict:
+        cam = db.get_camera(camera_id)
+        if not cam:
+            raise HTTPException(404, "Camera not found")
+        return await test_source(SourceTestBody(source=cam.source), user, request)
+
+    @app.get("/api/cameras/{camera_id}/snapshot.jpg")
+    def snapshot(camera_id: str, _: Security) -> Response:
+        worker = engine.workers.get(camera_id)
+        frame = worker.snapshot() if worker else None
+        if frame is None:
+            raise HTTPException(404, "No frame from this camera yet")
+        ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        if not ok:
+            raise HTTPException(500, "Could not encode the frame")
         return Response(
-            store.to_csv(),
-            media_type="text/csv",
-            headers={"Content-Disposition": 'attachment; filename="vision-ai-entries.csv"'},
+            buf.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store"}
         )
 
-    @app.get("/api/stats")
-    def stats() -> dict:
-        return store.stats(_start_of_day())
+    @app.get("/video/{camera_id}")
+    async def video(camera_id: str, _: Security) -> StreamingResponse:
+        if camera_id not in engine.workers:
+            raise HTTPException(404, "Camera not running")
 
-    @app.post("/api/source")
-    def set_source(body: SourceBody) -> dict:
-        if not body.source.strip():
-            raise HTTPException(400, "Enter a camera address.")
-        engine.set_source(body.source.strip())
-        return {"ok": True, "label": engine.source.label if engine.source else ""}
-
-    @app.post("/api/source/test")
-    async def test_source(body: SourceBody) -> dict:
-        if not body.source.strip():
-            raise HTTPException(400, "Enter a camera address.")
-        return await asyncio.to_thread(check_source, body.source.strip())
-
-    @app.post("/api/settings")
-    def settings(body: SettingsBody) -> dict:
-        cfg: LockConfig = engine.locker.config
-        if body.min_reads is not None:
-            cfg.min_reads = max(1, min(body.min_reads, 10))
-        if body.cooldown_s is not None:
-            cfg.cooldown_s = max(0.0, min(body.cooldown_s, 3600.0))
-        if body.min_confidence is not None:
-            cfg.min_confidence = max(0.0, min(body.min_confidence, 1.0))
-        if body.require_valid is not None:
-            cfg.require_valid = body.require_valid
-        return {"ok": True}
-
-    @app.delete("/api/entries")
-    def clear_entries() -> dict:
-        store.clear()
-        return {"ok": True}
-
-    @app.get("/snapshots/{name}")
-    def snapshot(name: str) -> FileResponse:
-        path = (engine.snapshot_dir / Path(name).name).resolve()
-        if engine.snapshot_dir.resolve() not in path.parents or not path.is_file():
-            raise HTTPException(404, "Snapshot not found")
-        return FileResponse(path, media_type="image/jpeg")
-
-    @app.get("/video")
-    async def video() -> StreamingResponse:
         async def frames() -> AsyncIterator[bytes]:
+            last_frames = -1
             while True:
-                frame = await asyncio.to_thread(engine.frame_with_overlay)
+                worker = engine.workers.get(camera_id)
+                if worker is None:
+                    return
+                src = worker.source.status() if worker.source else None
+                if src is None or src.frames == last_frames:
+                    await asyncio.sleep(0.1)
+                    continue
+                last_frames = src.frames
+                frame = await asyncio.to_thread(worker.frame_with_overlay)
                 if frame is None:
                     await asyncio.sleep(0.2)
                     continue
@@ -134,12 +546,12 @@ def create_app(engine: Engine, store: EntryStore) -> FastAPI:
                 ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
                 if ok:
                     yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + buf.tobytes() + b"\r\n"
-                await asyncio.sleep(1 / 15)
+                await asyncio.sleep(1 / 10)
 
         return StreamingResponse(frames(), media_type="multipart/x-mixed-replace; boundary=frame")
 
     @app.get("/events")
-    async def events() -> StreamingResponse:
+    async def events(_: Security) -> StreamingResponse:
         q = engine.subscribe()
 
         async def stream() -> AsyncIterator[str]:
@@ -157,10 +569,94 @@ def create_app(engine: Engine, store: EntryStore) -> FastAPI:
                             yield ": ping\n\n"
                         continue
                     idle = 0
-                    yield f"data: {json.dumps(event)}\n\n"
+                    yield f"data: {json.dumps(event, default=str)}\n\n"
             finally:
                 engine.unsubscribe(q)
 
         return StreamingResponse(stream(), media_type="text/event-stream")
 
+    # ---- users and audit --------------------------------------------------------------------
+    @app.get("/api/users")
+    def users(_: Admin) -> list[dict]:
+        return db.list_users()
+
+    @app.post("/api/users")
+    def save_user(body: UserBody, user: Admin, request: Request) -> dict:
+        existing = db.get_user(body.username)
+        demoting = (
+            existing and existing["role"] == "admin" and (body.role != "admin" or body.disabled)
+        )
+        if demoting and db.count_users("admin") <= 1:
+            raise HTTPException(422, "Keep at least one active admin.")
+        try:
+            hashed = hash_password(body.password) if body.password else None
+            db.upsert_user(body.username, hashed, body.role, body.disabled)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        audit(
+            user,
+            "user_saved",
+            request,
+            target=body.username,
+            role=body.role,
+            disabled=body.disabled,
+            password_changed=bool(body.password),
+        )
+        return {"ok": True}
+
+    @app.delete("/api/users/{username}")
+    def delete_user(username: str, user: Admin, request: Request) -> dict:
+        if username == user["username"]:
+            raise HTTPException(422, "You cannot delete your own account.")
+        target = db.get_user(username)
+        if not target:
+            raise HTTPException(404, "User not found")
+        if target["role"] == "admin" and db.count_users("admin") <= 1:
+            raise HTTPException(422, "Keep at least one active admin.")
+        db.delete_user(username)
+        audit(user, "user_deleted", request, target=username)
+        return {"ok": True}
+
+    @app.get("/api/audit")
+    def audit_log(_: Admin, limit: int = Query(200, ge=1, le=5000)) -> list[dict]:
+        return db.audit_entries(limit)
+
+    @app.post("/api/retention/run")
+    def run_retention(user: Admin, request: Request) -> dict:
+        if retention is None:
+            raise HTTPException(503, "Retention worker not running")
+        result = retention.run_once()
+        usage_cache["at"] = 0
+        audit(user, "retention_run", request, **result)
+        return result
+
+    # ---- backwards compatibility with the prototype dashboard API ---------------------------
+    @app.get("/api/entries")
+    def legacy_entries(
+        _: Security, limit: int = Query(100, ge=1, le=1000), q: str = ""
+    ) -> list[dict]:
+        return [public_event(e) for e in db.list_events(EventQuery(plate=q, limit=limit))]
+
     return app
+
+
+def _installed(name: str, model_dir: Path) -> bool:
+    try:
+        model_registry.resolve(name, model_dir)
+        return True
+    except model_registry.ModelMissingError:
+        return False
+
+
+def _clean_error(exc: Exception) -> str:
+    if isinstance(exc, ValidationError):
+        return "; ".join(f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors())
+    return str(exc)
+
+
+def _csv_safe(value) -> str:
+    """Stop spreadsheet formula injection: cells starting with = + - @ are prefixed with '."""
+    if isinstance(value, (list, dict)):
+        value = json.dumps(value)
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@") else text

@@ -1,5 +1,5 @@
 # Directories
-SRC_PATHS := fast_alpr/ test/
+SRC_PATHS := fast_alpr/ vision_ai/ test/ tests/
 YAML_PATHS := .github/ mkdocs.yml
 
 # Tasks
@@ -22,7 +22,7 @@ help:
 .PHONY: install
 install:
 	@echo "==> Installing project with all required dependencies..."
-	uv sync --locked --all-groups --extra onnx
+	uv sync --locked --all-groups --extra onnx --extra dashboard
 
 .PHONY: format
 format:
@@ -65,7 +65,7 @@ lint: ruff yamllint pylint mypy
 .PHONY: test
 test:
 	@echo "=====> Running tests..."
-	@uv run pytest test/
+	@uv run pytest
 
 .PHONY: clean
 clean:

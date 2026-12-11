@@ -1,120 +1,792 @@
-"""Detection engine: camera -> ALPR -> plate locker -> entry log + live events."""
+"""Gate pipeline: camera -> vehicle detection -> tracking -> plate detection -> OCR voting ->
+direction -> one event per vehicle passage (with evidence) in SQLite.
+
+`CameraPipeline.process_frame(frame, ts)` holds all the logic and is deterministic for a given
+sequence of frames and timestamps. The live system calls it from a camera thread
+(`CameraWorker`); `replay_video()` calls it frame by frame on a recorded clip, which is how the
+evaluation tools test the same code that runs at the gate.
+"""
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import queue
 import threading
 import time
+import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
 
 import cv2
 import numpy as np
 
-from vision_ai.locker import LockConfig, LockedPlate, PlateLocker
-from vision_ai.plates import correct_indian, format_plate, is_valid_indian, mean_confidence, normalize
+from vision_ai import models as model_registry
+from vision_ai.cameras import open_address, redact
+from vision_ai.config import CameraConfig, Settings
+from vision_ai.db import Database
+from vision_ai.detectors import Detection, ModelBundle, PlateRead, load_models
+from vision_ai.direction import DirectionDecision, LineJudge, fixed_direction
+from vision_ai.evidence import EvidenceStore
+from vision_ai.imaging import Box, MotionGate, crop, downscale, to_jpeg
+from vision_ai.metrics import RollingStat, StageTimer
+from vision_ai.plates import format_plate
+from vision_ai.recognition import decide
 from vision_ai.source import CameraSource
-from vision_ai.store import EntryStore
+from vision_ai.tracker import Track, Tracker, TrackInput
+from vision_ai.voting import read_weight, similar, vote
 
 log = logging.getLogger("vision_ai.engine")
 
+# A vehicle older than the maximum track age is decided this long after it crosses the line (if it
+# has not left by then), so the plate can still be read as it comes closer.
+POST_CROSSING_GRACE_S = 5.0
+# A two-row plate is about 0.6x as wide as a single-row one with the same character size.
+TWO_ROW_SHAPE_MAX_ASPECT = 2.8
+TWO_ROW_WIDTH_FACTOR = 0.6
 
-class Recognizer(Protocol):
-    def predict(self, frame: np.ndarray) -> list[Any]: ...
-
-
-@dataclass
-class Detection:
-    box: tuple[int, int, int, int]
-    plate: str
-    confidence: float
-    valid: bool
+STATUS_RANK = {"rejected": 0, "pending": 1, "accepted": 2, "confirmed": 3, "corrected": 3}
 
 
 @dataclass
-class EngineStats:
-    infer_ms: float = 0.0
-    detect_fps: float = 0.0
-    reads: int = 0
-    last_read: str = ""
-    started: float = field(default_factory=time.time)
+class TrackState:
+    reads: list[PlateRead] = field(default_factory=list)
+    ocr_attempts: int = 0
+    settled: bool = False
+    finalized: bool = False
+    best_score: float = -1.0
+    frame_jpeg: bytes | None = None
+    plate_jpeg: bytes | None = None
+    vehicle_jpeg: bytes | None = None
+    fallback_area: float = 0.0
+    best_ts: float = 0.0
+    plate_det_confs: list[float] = field(default_factory=list)
+    consensus: str = ""
 
 
-class Engine:
+@dataclass
+class PipelineStats:
+    frames: int = 0
+    skipped_still: int = 0
+    tracks_started: int = 0
+    tracks_noise: int = 0
+    tracks_no_crossing: int = 0
+    events: int = 0
+    merged: int = 0
+    ocr_reads: int = 0
+    ocr_skipped_small: int = 0
+    ocr_skipped_blur: int = 0
+    last_error: str = ""
+
+
+class CameraPipeline:
     def __init__(
         self,
-        store: EntryStore,
-        recognizer: Recognizer | None = None,
+        camera: CameraConfig,
+        bundle: ModelBundle,
+        db: Database,
+        evidence: EvidenceStore,
+        settings: Callable[[], Settings],
         *,
-        snapshot_dir: str | Path = "data/snapshots",
-        lock_config: LockConfig | None = None,
-        max_detect_fps: float = 6.0,
-        indian_repair: bool = True,
+        publish: Callable[[dict], None] | None = None,
+        live: bool = True,
     ) -> None:
-        self.store = store
-        self._recognizer = recognizer
-        self.snapshot_dir = Path(snapshot_dir)
-        self.snapshot_dir.mkdir(parents=True, exist_ok=True)
-        self.locker = PlateLocker(lock_config or LockConfig())
-        self.max_detect_fps = max_detect_fps
-        self.indian_repair = indian_repair
+        self.camera = camera
+        self.bundle = bundle
+        self.db = db
+        self.evidence = evidence
+        self.get_settings = settings
+        self.publish = publish or (lambda _e: None)
+        self.live = live
+        self.tracker = Tracker()
+        self.states: dict[int, TrackState] = {}
+        self.timer = StageTimer()
+        self.event_latency = RollingStat()
+        self.stats = PipelineStats()
+        self.motion = MotionGate()
+        self.judge: LineJudge | None = None
+        self._frame_size: tuple[int, int] = (0, 0)
+        self._overlay: list[dict] = []
+        self._overlay_lock = threading.Lock()
 
+    # ---- configuration ----------------------------------------------------------------------
+    def _configure(self, s: Settings, frame: np.ndarray) -> None:
+        t = s.tracking
+        self.tracker.configure(
+            high_thresh=t.high_thresh,
+            low_thresh=t.low_thresh,
+            match_iou=t.match_iou,
+            min_hits=t.min_hits,
+            max_lost_s=t.max_lost_s,
+        )
+        self.motion.threshold = s.detection.motion_threshold
+        h, w = frame.shape[:2]
+        if (w, h) != self._frame_size or self.judge is None or self.judge.line != self.camera.line:
+            self._frame_size = (w, h)
+            if self.camera.mode == "line":
+                old = self.judge
+                self.judge = LineJudge(self.camera.line, (w, h))
+                if old is not None:  # keep crossing history of live tracks
+                    self.judge._states = old._states  # pylint: disable=protected-access
+
+    def set_camera(self, camera: CameraConfig) -> None:
+        self.camera = camera
+        self.judge = None if camera.mode != "line" else self.judge
+
+    # ---- main entry point ---------------------------------------------------------------------
+    def process_frame(self, frame: np.ndarray, ts: float) -> list[dict]:  # noqa: PLR0912
+        s = self.get_settings()
+        self._configure(s, frame)
+        self.stats.frames += 1
+        with self.timer.stage("frame_total"):
+            events: list[dict] = []
+            moved = self.motion.moved(frame) if s.detection.motion_gate else True
+            if not moved and not self.tracker.tracks:
+                self.stats.skipped_still += 1
+                with self._overlay_lock:
+                    self._overlay = []
+                return events
+
+            with self.timer.stage("vehicle_detection"):
+                vehicles = self.bundle.vehicle.predict(frame)
+
+            need_plates = bool(vehicles) or s.detection.plate_only_tracks
+            active_unsettled = any(not st.settled for st in self.states.values())
+            plate_only = any(t.source == "plate" for t in self.tracker.tracks.values())
+            if (
+                self.tracker.tracks
+                and not active_unsettled
+                and not plate_only  # those tracks are only kept alive by plate detections
+                and len(vehicles) <= len(self.tracker.tracks)
+            ):
+                need_plates = False  # every vehicle in view already has a settled plate
+            plates: list[Detection] = []
+            if need_plates:
+                with self.timer.stage("plate_detection"):
+                    plates = self.bundle.plate.predict(frame)
+
+            inputs = [TrackInput(v.box, v.confidence, v.label, "vehicle") for v in vehicles]
+            if s.detection.plate_only_tracks:
+                for p in plates:
+                    if not any(_contains(v.box, _center(p.box)) for v in vehicles):
+                        inputs.append(  # noqa: PERF401
+                            TrackInput(
+                                _vehicle_box_from_plate(p.box, frame.shape),
+                                p.confidence,
+                                "unknown",
+                                "plate",
+                            )
+                        )
+
+            with self.timer.stage("tracking"):
+                before = set(self.tracker.tracks)
+                active, ended = self.tracker.update(inputs, ts)
+                self.stats.tracks_started += len(set(self.tracker.tracks) - before)
+            for t in active:
+                self.states.setdefault(t.track_id, TrackState())
+
+            updated = [t for t in active if t.last_seen == ts]
+            self._read_plates(frame, ts, updated, plates, s)
+
+            if self.judge is not None:
+                for t in updated:
+                    self.judge.update(t.track_id, t.anchor, ts)
+
+            events += self._finalize_old_tracks(active, ts, s)
+            for t in ended:
+                st = self.states.pop(t.track_id, TrackState())
+                if st.finalized:
+                    if self.judge:
+                        self.judge.forget(t.track_id)
+                    continue
+                ev = self._finalize(t, st, s)
+                if ev:
+                    events.append(ev)
+            self._set_overlay(active, plates)
+        return events
+
+    def _finalize_old_tracks(self, active: list[Track], ts: float, s: Settings) -> list[dict]:
+        """Decide vehicles that have been in view longer than the maximum track age."""
+        events = []
+        for t in active:
+            st = self.states[t.track_id]
+            if st.finalized or ts - t.first_seen <= s.tracking.max_track_age_s:
+                continue
+            if self.camera.mode == "line" and self.judge is not None:
+                crossed = self.judge.last_crossing(t.track_id)
+                if crossed is None or ts - crossed < POST_CROSSING_GRACE_S:
+                    # Waiting at the barrier (e.g. a security check) and not across yet, or only
+                    # just across: keep tracking and reading the plate as it comes closer; the
+                    # passage is recorded when it leaves (or after the grace period).
+                    continue
+            # In view too long after crossing (or a lane camera): decide now, then ignore it.
+            st.finalized = True
+            ev = self._finalize(t, st, s, forced=True)
+            if ev:
+                events.append(ev)
+        return events
+
+    def flush(self) -> list[dict]:
+        """End all tracks now (camera stopped or video finished) and record their passages."""
+        s = self.get_settings()
+        events = []
+        for t in self.tracker.flush():
+            st = self.states.pop(t.track_id, TrackState())
+            if st.finalized:
+                continue
+            ev = self._finalize(t, st, s)
+            if ev:
+                events.append(ev)
+        return events
+
+    # ---- plates ------------------------------------------------------------------------------
+    def _read_plates(
+        self,
+        frame: np.ndarray,
+        ts: float,
+        tracks: list[Track],
+        plates: list[Detection],
+        s: Settings,
+    ) -> None:
+        o = s.ocr
+        assigned: dict[int, Detection] = {}
+        for cand in sorted(plates, key=lambda d: -d.confidence):
+            c = _center(cand.box)
+            owners = [t for t in tracks if _contains(t.int_box, c) and t.track_id not in assigned]
+            if owners:
+                owner = min(owners, key=lambda t: _area(t.int_box))
+                assigned[owner.track_id] = cand
+
+        for t in tracks:
+            st = self.states[t.track_id]
+            p = assigned.get(t.track_id)
+            if p is None:
+                self._fallback_evidence(frame, t, st, ts, s)
+                continue
+            st.plate_det_confs.append(p.confidence)
+            if st.settled or st.ocr_attempts >= o.max_reads_per_track:
+                continue
+            width, height = p.box[2] - p.box[0], p.box[3] - p.box[1]
+            min_width = float(o.min_plate_width_px)
+            if height > 0 and width / height <= TWO_ROW_SHAPE_MAX_ASPECT:
+                min_width *= TWO_ROW_WIDTH_FACTOR  # two-row shape: narrower for the same text size
+            if width < min_width:
+                self.stats.ocr_skipped_small += 1
+                self._fallback_evidence(frame, t, st, ts, s)
+                continue
+            plate_img = crop(frame, p.box, 0.04, 0.08)
+            if plate_img is None:
+                continue
+            st.ocr_attempts += 1
+            with self.timer.stage("ocr"):
+                read = self.bundle.reader.read(
+                    plate_img,
+                    det_conf=p.confidence,
+                    indian_repair=o.indian_repair,
+                    low_light_enhance=o.low_light_enhance,
+                    low_light_brightness=o.low_light_brightness,
+                    two_row_split=o.two_row_split,
+                    two_row_max_aspect=o.two_row_max_aspect,
+                    extended_img=(_extended_plate_crop(frame, p.box) if o.two_row_extend else None),
+                )
+            if read is None:
+                continue
+            read.ts = ts
+            if o.min_sharpness and read.sharpness < o.min_sharpness:
+                self.stats.ocr_skipped_blur += 1
+                read.extras["blurry"] = True
+                # Kept, but with a tiny weight, so a blurry-only vehicle still gets a candidate.
+                read.confidence *= 0.5
+            st.reads.append(read)
+            self.stats.ocr_reads += 1
+            score = read_weight(read)
+            if score > st.best_score:
+                q = s.storage.jpeg_quality
+                st.best_score = score
+                st.best_ts = ts
+                st.frame_jpeg = to_jpeg(downscale(frame, 1920), q)
+                st.plate_jpeg = to_jpeg(crop(frame, p.box, 0.25, 0.6), q)
+                st.vehicle_jpeg = to_jpeg(crop(frame, t.int_box, 0.05, 0.05), q)
+            v = vote(st.reads, s.recognition.max_edit_distance, o.indian_repair)
+            st.consensus = v.plate
+            if v.support >= o.settle_reads and v.agreement >= 0.8 and v.valid:
+                st.settled = True
+
+    def _fallback_evidence(
+        self, frame: np.ndarray, t: Track, st: TrackState, ts: float, s: Settings
+    ) -> None:
+        """Until a plate is read, keep the photo where the vehicle looks biggest."""
+        if st.best_score >= 0:
+            return
+        area = _area(t.int_box)
+        if area > st.fallback_area * 1.15:
+            st.fallback_area = area
+            st.best_ts = ts
+            q = s.storage.jpeg_quality
+            st.frame_jpeg = to_jpeg(downscale(frame, 1920), q)
+            st.vehicle_jpeg = to_jpeg(crop(frame, t.int_box, 0.05, 0.05), q)
+
+    # ---- events ------------------------------------------------------------------------------
+    def _decide_direction(self, t: Track, s: Settings) -> DirectionDecision:
+        if self.camera.mode in ("in", "out"):
+            return fixed_direction(self.camera.mode)
+        if self.judge is None:
+            return DirectionDecision("UNKNOWN", s.events.record_uncrossed, "no line configured")
+        return self.judge.decide(t.track_id, record_uncrossed=s.events.record_uncrossed)
+
+    def _finalize(
+        self, t: Track, st: TrackState, s: Settings, *, forced: bool = False
+    ) -> dict | None:
+        duration = t.last_seen - t.first_seen
+        if not t.confirmed or duration < s.tracking.min_track_s:
+            self.stats.tracks_noise += 1
+            if self.judge:
+                self.judge.forget(t.track_id)
+            return None
+        decision = self._decide_direction(t, s)
+        if forced and self.camera.mode == "line" and decision.direction == "UNKNOWN":
+            decision.reason = (
+                f"in view for over {s.tracking.max_track_age_s:.0f}s; {decision.reason}"
+            )
+        if not decision.passage:
+            self.stats.tracks_no_crossing += 1
+            return None
+
+        v = vote(st.reads, s.recognition.max_edit_distance, s.ocr.indian_repair)
+        verdict = decide(v, s.recognition)
+        best = v.best
+        vehicle_type = t.label if t.labels else "unknown"
+        ts = decision.crossed_at or st.best_ts or t.first_seen
+        boxes = t.history[:: max(1, len(t.history) // 30)][:30]
+        event = {
+            "id": uuid.uuid4().hex,
+            "ts": ts,
+            "first_seen": t.first_seen,
+            "last_seen": t.last_seen,
+            "camera_id": self.camera.id,
+            "track_id": t.track_id,
+            "direction": decision.direction,
+            "direction_reason": decision.reason,
+            "vehicle_type": vehicle_type,
+            "vehicle_confidence": round(t.best_conf, 4),
+            # `plate` holds only trusted registrations; uncertain reads stay in plate_candidate
+            "plate": v.plate if verdict.status == "accepted" else "",
+            "plate_raw": best.raw if best else "",
+            "plate_normalized": best.normalized if best else "",
+            "plate_candidate": v.plate,
+            "ocr_confidence": round(v.confidence, 4),
+            "min_char_confidence": round(v.min_char_conf, 4),
+            "char_confidences": v.char_confs,
+            "det_confidence": round(max(st.plate_det_confs, default=0.0), 4),
+            "reads": v.total,
+            "agreement": round(v.agreement, 4),
+            "format_valid": v.valid,
+            "status": verdict.status,
+            "status_reason": verdict.reason,
+            "candidates": v.candidates,
+            "model_version": self.bundle.version,
+            "track_boxes": [[round(bt, 3), *bb] for bt, bb in boxes],
+        }
+        merged = self._merge_duplicate(event, s)
+        if merged is not None:
+            self.stats.merged += 1
+            return None
+        for kind, data in (
+            ("frame", st.frame_jpeg),
+            ("plate", st.plate_jpeg),
+            ("vehicle", st.vehicle_jpeg),
+        ):
+            event[f"{kind}_image"] = self.evidence.save(
+                str(event["id"]), kind, data, ts if ts > 1e9 else time.time()
+            )
+        saved = self.db.insert_event(event)
+        self.stats.events += 1
+        if self.live:
+            self.event_latency.add((time.time() - t.last_seen) * 1000)
+        log.info(
+            "EVENT %s %s %s %s (%s, %.0f%%)",
+            self.camera.id,
+            saved["direction"],
+            format_plate(saved["plate_candidate"]) or "<no plate>",
+            saved["vehicle_type"],
+            saved["status"],
+            saved["ocr_confidence"] * 100,
+        )
+        self.publish({"type": "event", "event": public_event(saved)})
+        return saved
+
+    def _merge_duplicate(self, event: dict, s: Settings) -> dict | None:
+        """A track that broke in two (occlusion, missed frames) must not create two passages.
+        Same camera, same direction, plate within the edit distance, inside the dedup window."""
+        window = s.events.dedup_window_s
+        if window <= 0 or not event["plate_candidate"]:
+            return None
+        for other in self.db.recent_events(self.camera.id, event["first_seen"] - window):
+            if other["direction"] != event["direction"] or other["status"] in (
+                "confirmed",
+                "corrected",
+            ):
+                continue
+            if not similar(
+                other["plate_candidate"], event["plate_candidate"], s.recognition.max_edit_distance
+            ):
+                continue
+            fields: dict = {
+                "merged_tracks": other["merged_tracks"] + 1,
+                "last_seen": max(other["last_seen"], event["last_seen"]),
+            }
+            better = (STATUS_RANK[event["status"]], event["ocr_confidence"]) > (
+                STATUS_RANK[other["status"]],
+                other["ocr_confidence"],
+            )
+            if better:
+                for key in [
+                    "plate",
+                    "plate_raw",
+                    "plate_normalized",
+                    "plate_candidate",
+                    "ocr_confidence",
+                    "min_char_confidence",
+                    "char_confidences",
+                    "det_confidence",
+                    "agreement",
+                    "format_valid",
+                    "status",
+                    "status_reason",
+                    "candidates",
+                ]:
+                    fields[key] = event[key]
+                fields["reads"] = other["reads"] + event["reads"]
+            updated = self.db.update_event(other["id"], fields)
+            if updated:
+                self.publish({"type": "event_updated", "event": public_event(updated)})
+            return updated
+        return None
+
+    # ---- overlay -----------------------------------------------------------------------------
+    def _set_overlay(self, tracks: list[Track], plates: list[Detection]) -> None:
+        items = []
+        for t in tracks:
+            st = self.states.get(t.track_id)
+            items.append(
+                {
+                    "kind": "vehicle",
+                    "box": t.int_box,
+                    "id": t.track_id,
+                    "label": t.label if t.labels else "vehicle",
+                    "plate": st.consensus if st else "",
+                    "settled": bool(st and st.settled),
+                    "confirmed": t.confirmed,
+                }
+            )
+        items += [{"kind": "plate", "box": p.box, "conf": p.confidence} for p in plates]
+        with self._overlay_lock:
+            self._overlay = items
+
+    def draw_overlay(self, frame: np.ndarray) -> np.ndarray:
+        with self._overlay_lock:
+            items = list(self._overlay)
+        h, w = frame.shape[:2]
+        if self.camera.mode == "line":
+            ln = self.camera.line
+            p1, p2 = (int(ln.x1 * w), int(ln.y1 * h)), (int(ln.x2 * w), int(ln.y2 * h))
+            cv2.line(frame, p1, p2, (0, 200, 255), 2)
+            # Arrow pointing to the IN side.
+            mx, my = (p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2
+            dx, dy = p2[0] - p1[0], p2[1] - p1[1]
+            norm = max(1.0, (dx * dx + dy * dy) ** 0.5)
+            sign = 1 if ln.in_side == "left" else -1
+            nx, ny = int(sign * dy / norm * 40), int(-sign * dx / norm * 40)
+            cv2.arrowedLine(frame, (mx, my), (mx + nx, my + ny), (0, 200, 255), 2, tipLength=0.3)
+            cv2.putText(
+                frame, "IN", (mx + nx + 4, my + ny), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 200, 255), 2
+            )
+        for it in items:
+            x1, y1, x2, y2 = it["box"]
+            if it["kind"] == "plate":
+                cv2.rectangle(frame, (x1, y1), (x2, y2), (255, 200, 0), 2)
+                continue
+            colour = (
+                (80, 200, 60)
+                if it["settled"]
+                else (0, 190, 245)
+                if it["confirmed"]
+                else (160, 160, 160)
+            )
+            cv2.rectangle(frame, (x1, y1), (x2, y2), colour, 2)
+            label = f"#{it['id']} {it['label']}"
+            if it["plate"]:
+                label += f"  {format_plate(it['plate'])}"
+            (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)
+            top = max(y1 - th - 10, 0)
+            cv2.rectangle(frame, (x1, top), (x1 + tw + 10, top + th + 10), colour, -1)
+            cv2.putText(
+                frame,
+                label,
+                (x1 + 5, top + th + 3),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.55,
+                (20, 20, 20),
+                2,
+            )
+        return frame
+
+    def diagnostics(self) -> dict:
+        return {
+            "stages_ms": self.timer.summary(),
+            "event_latency_ms": self.event_latency.summary(),
+            "counters": self.stats.__dict__.copy(),
+            "active_tracks": len(self.tracker.tracks),
+        }
+
+
+def public_event(e: dict) -> dict:
+    """Event as sent to the browser: image paths replaced by flags (images are fetched by id)."""
+    out = {k: v for k, v in e.items() if not k.endswith("_image")}
+    for kind in ("frame", "plate", "vehicle"):
+        out[f"has_{kind}_image"] = bool(e.get(f"{kind}_image"))
+    return out
+
+
+def _center(box: Box) -> tuple[float, float]:
+    return (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+
+
+def _contains(box: Box, pt: tuple[float, float]) -> bool:
+    return box[0] <= pt[0] <= box[2] and box[1] <= pt[1] <= box[3]
+
+
+def _area(box: Box) -> float:
+    return max(0, box[2] - box[0]) * max(0, box[3] - box[1])
+
+
+def _extended_plate_crop(frame: np.ndarray, box: Box) -> np.ndarray | None:
+    """The plate box extended 1.4x its height downwards and padded at the sides: covers the
+    second row when the detector boxed only the top row of a two-row plate. The proportions were
+    the best of those tried on rendered Tamil Nadu two-row plates; check them on real footage."""
+    x1, y1, x2, y2 = box
+    return crop(frame, (x1, y1, x2, int(y2 + 1.4 * (y2 - y1))), 0.3, 0.08)
+
+
+def _vehicle_box_from_plate(p: Box, shape: tuple[int, ...]) -> Box:
+    """A rough vehicle box around a plate seen without a vehicle detection (often a motorcycle)."""
+    h, w = shape[:2]
+    pw, ph = p[2] - p[0], p[3] - p[1]
+    return (max(0, p[0] - pw), max(0, p[1] - ph * 4), min(w, p[2] + pw), min(h, p[3] + ph))
+
+
+# ============================================================================================
+# Live operation
+# ============================================================================================
+
+
+class CameraWorker:
+    """One camera: reads frames on a CameraSource thread, runs the pipeline on its own thread."""
+
+    def __init__(self, camera: CameraConfig, engine: Engine) -> None:
+        self.camera = camera
+        self.engine = engine
         self.source: CameraSource | None = None
-        self.stats = EngineStats()
-        self._detections: list[Detection] = []
-        self._lock = threading.Lock()
+        self.pipeline: CameraPipeline | None = None
+        self.capture_latency = RollingStat()
+        self.processing_fps = 0.0
+        self.error = ""
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._subscribers: list[queue.Queue] = []
-        self._sub_lock = threading.Lock()
 
-    # ---- lifecycle -------------------------------------------------------------------------
-    def start(self, source: str | int) -> None:
-        self.set_source(source)
-        if self._thread is None or not self._thread.is_alive():
-            self._stop.clear()
-            self._thread = threading.Thread(target=self._loop, name="engine", daemon=True)
-            self._thread.start()
+    def start(self) -> None:
+        try:
+            address = open_address(self.camera.source)
+        except ValueError as exc:
+            self.error = str(exc)
+            log.error("Camera %s: %s", self.camera.id, exc)
+            return
+        self.source = CameraSource(address, label=redact(self.camera.source)).start()
+        self._thread = threading.Thread(
+            target=self._loop, name=f"pipeline-{self.camera.id}", daemon=True
+        )
+        self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
         if self._thread:
-            self._thread.join(timeout=5)
+            self._thread.join(timeout=10)
         if self.source:
             self.source.stop()
+        if self.pipeline:
+            try:
+                self.pipeline.flush()
+            except Exception:  # pylint: disable=broad-exception-caught
+                log.exception("flush failed for camera %s", self.camera.id)
 
-    def set_source(self, source: str | int) -> None:
-        old = self.source
-        self.source = CameraSource(source).start()
-        self.locker.reset()
-        with self._lock:
-            self._detections = []
-        if old:
-            old.stop()
-        self._publish({"type": "source", "label": self.source.label})
+    def _loop(self) -> None:
+        last_id = -1
+        stamps: list[float] = []
+        while not self._stop.is_set():
+            bundle = self.engine.bundle
+            if bundle is None or self.source is None:
+                self.error = self.engine.model_error or "Models are loading…"
+                self._stop.wait(0.5)
+                continue
+            if self.pipeline is None or self.pipeline.bundle is not bundle:
+                old_pipeline = self.pipeline
+                self.pipeline = CameraPipeline(
+                    self.camera,
+                    bundle,
+                    self.engine.db,
+                    self.engine.evidence,
+                    self.engine.get_settings,
+                    publish=self.engine.publish,
+                )
+                if old_pipeline:
+                    old_pipeline.flush()
+            frame, frame_id, frame_ts = self.source.latest_with_meta()
+            if frame is None or frame_id == last_id:
+                self._stop.wait(0.02)
+                continue
+            last_id = frame_id
+            started = time.time()
+            try:
+                self.pipeline.process_frame(frame, started)
+                self.error = ""
+            # One bad frame must never stop the gate.
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                self.error = f"frame processing failed: {exc}"
+                self.pipeline.stats.last_error = self.error
+                log.exception("frame processing failed on %s", self.camera.id)
+            done = time.time()
+            self.capture_latency.add((done - frame_ts) * 1000)
+            stamps = [t for t in stamps if done - t < 5.0] + [done]
+            if len(stamps) > 1:
+                self.processing_fps = (len(stamps) - 1) / max(stamps[-1] - stamps[0], 1e-6)
+            min_gap = 1.0 / self.engine.get_settings().processing.max_fps
+            self._stop.wait(max(0.0, min_gap - (done - started)))
 
-    # ---- live data -------------------------------------------------------------------------
     def frame_with_overlay(self) -> np.ndarray | None:
         if not self.source:
             return None
         frame = self.source.latest()
         if frame is None:
             return None
-        with self._lock:
-            detections = list(self._detections)
-        for d in detections:
-            x1, y1, x2, y2 = d.box
-            colour = (107, 190, 43) if d.valid else (0, 190, 245)  # BGR: green / amber
-            cv2.rectangle(frame, (x1, y1), (x2, y2), colour, 2)
-            label = format_plate(d.plate)
-            (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
-            top = max(y1 - th - 10, 0)
-            cv2.rectangle(frame, (x1, top), (x1 + tw + 10, top + th + 10), colour, -1)
-            cv2.putText(frame, label, (x1 + 5, top + th + 3), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (20, 20, 20), 2)
+        if self.pipeline:
+            frame = self.pipeline.draw_overlay(frame)
         return frame
 
+    def snapshot(self) -> np.ndarray | None:
+        return self.source.latest() if self.source else None
+
+    def status(self) -> dict:
+        src = self.source.status() if self.source else None
+        return {
+            "id": self.camera.id,
+            "name": self.camera.name,
+            "mode": self.camera.mode,
+            "address": redact(self.camera.source),
+            "connected": bool(src and src.connected),
+            "camera_fps": src.fps if src else 0.0,
+            "width": src.width if src else 0,
+            "height": src.height if src else 0,
+            "reconnects": src.reconnects if src else 0,
+            "camera_error": (src.error if src else None) or None,
+            "processing_fps": round(self.processing_fps, 2),
+            "capture_to_result_ms": self.capture_latency.summary(),
+            "pipeline": self.pipeline.diagnostics() if self.pipeline else None,
+            "error": self.error or None,
+        }
+
+
+class Engine:
+    """Owns settings, models and one CameraWorker per enabled camera."""
+
+    def __init__(
+        self,
+        db: Database,
+        evidence: EvidenceStore,
+        *,
+        model_dir: Path = model_registry.DEFAULT_MODEL_DIR,
+        bundle: ModelBundle | None = None,
+    ) -> None:
+        self.db = db
+        self.evidence = evidence
+        self.model_dir = model_dir
+        self.settings = db.load_settings()
+        self.bundle: ModelBundle | None = bundle
+        self.model_error = ""
+        self._model_key: tuple = ()
+        self.workers: dict[str, CameraWorker] = {}
+        self._subscribers: list[queue.Queue] = []
+        self._sub_lock = threading.Lock()
+        self._lock = threading.RLock()
+        self.started = time.time()
+
+    def get_settings(self) -> Settings:
+        return self.settings
+
+    # ---- models -------------------------------------------------------------------------------
+    def _key(self, s: Settings) -> tuple:
+        d = s.detection
+        return (
+            d.vehicle_model,
+            d.plate_model,
+            s.ocr.ocr_model,
+            d.provider,
+            d.vehicle_conf,
+            d.vehicle_iou,
+            tuple(d.vehicle_classes),
+            d.plate_conf,
+        )
+
+    def load_models(self) -> None:
+        key = self._key(self.settings)
+        if self.bundle is not None and (key == self._model_key or not self._model_key):
+            if not self._model_key:
+                self._model_key = key
+            return
+        try:
+            self.bundle = load_models(self.settings.detection, self.settings.ocr, self.model_dir)
+            self._model_key = key
+            self.model_error = ""
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            self.model_error = str(exc)
+            log.error("Could not load models: %s", exc)
+
+    def _load_models_async(self) -> None:
+        threading.Thread(target=self.load_models, name="model-loader", daemon=True).start()
+
+    # ---- lifecycle ----------------------------------------------------------------------------
+    def start(self) -> None:
+        if self.bundle is None:
+            self._load_models_async()
+        self.reload_cameras()
+
+    def stop(self) -> None:
+        with self._lock:
+            for w in self.workers.values():
+                w.stop()
+            self.workers.clear()
+
+    def reload_cameras(self) -> None:
+        with self._lock:
+            wanted = {c.id: c for c in self.db.list_cameras() if c.enabled}
+            for cid in list(self.workers):
+                if cid not in wanted or wanted[cid] != self.workers[cid].camera:
+                    self.workers.pop(cid).stop()
+            for cid, cam in wanted.items():
+                if cid not in self.workers:
+                    w = CameraWorker(cam, self)
+                    w.start()
+                    self.workers[cid] = w
+        self.publish({"type": "cameras"})
+
+    def apply_settings(self, settings: Settings, user: str = "") -> None:
+        self.db.save_settings(settings, user)
+        old_key = self._key(self.settings)
+        self.settings = settings
+        if self._key(settings) != old_key and self._model_key:
+            self._load_models_async()
+
+    # ---- events to browsers ---------------------------------------------------------------------
     def subscribe(self) -> queue.Queue:
         q: queue.Queue = queue.Queue(maxsize=200)
         with self._sub_lock:
@@ -126,97 +798,70 @@ class Engine:
             if q in self._subscribers:
                 self._subscribers.remove(q)
 
-    def _publish(self, event: dict) -> None:
+    def publish(self, event: dict) -> None:
         with self._sub_lock:
             for q in self._subscribers:
-                try:
+                with contextlib.suppress(queue.Full):
                     q.put_nowait(event)
-                except queue.Full:
-                    pass
 
-    # ---- recognizer ------------------------------------------------------------------------
-    def _get_recognizer(self) -> Recognizer:
-        if self._recognizer is None:
-            from fast_alpr import ALPR  # imported lazily: first run downloads small ONNX models
-
-            self._recognizer = ALPR()
-        return self._recognizer
-
-    # ---- main loop -------------------------------------------------------------------------
-    def _loop(self) -> None:
-        min_gap = 1.0 / self.max_detect_fps
-        stamps: list[float] = []
-        last_frame_id = -1
-        while not self._stop.is_set():
-            started = time.time()
-            if not self.source:
-                self._stop.wait(0.1)
-                continue
-            st = self.source.status()
-            frame = self.source.latest()
-            if frame is None or st.frames == last_frame_id:
-                self._stop.wait(0.02)
-                continue
-            last_frame_id = st.frames
-            try:
-                self._process(frame)
-            except Exception:  # keep the gate running whatever one frame does
-                log.exception("frame processing failed")
-            stamps = [t for t in stamps if started - t < 3.0] + [started]
-            if len(stamps) > 1:
-                self.stats.detect_fps = (len(stamps) - 1) / max(stamps[-1] - stamps[0], 1e-6)
-            self._stop.wait(max(0.0, min_gap - (time.time() - started)))
-
-    def _process(self, frame: np.ndarray) -> None:
-        t0 = time.time()
-        results = self._get_recognizer().predict(frame)
-        self.stats.infer_ms = (time.time() - t0) * 1000
-
-        detections: list[Detection] = []
-        for r in results:
-            if r.ocr is None or not r.ocr.text:
-                continue
-            text = normalize(r.ocr.text)
-            if self.indian_repair:
-                text = correct_indian(text)
-            if len(text) < 4:
-                continue
-            bb = r.detection.bounding_box
-            box = (int(bb.x1), int(bb.y1), int(bb.x2), int(bb.y2))
-            conf = mean_confidence(r.ocr.confidence)
-            detections.append(Detection(box, text, conf, is_valid_indian(text)))
+    def status(self) -> dict:
         with self._lock:
-            self._detections = detections
+            cams = [w.status() for w in self.workers.values()]
+        return {
+            "models": {
+                "loaded": self.bundle is not None,
+                "version": self.bundle.version if self.bundle else None,
+                "error": self.model_error or None,
+            },
+            "cameras": cams,
+            "uptime_s": int(time.time() - self.started),
+        }
 
-        for d in detections:
-            self.stats.reads += 1
-            self.stats.last_read = d.plate
-            locked = self.locker.feed(d.plate, d.confidence)
-            if locked and (d.valid or not self.locker.config.require_valid):
-                self._on_lock(locked, frame, d)
 
-    def _on_lock(self, locked: LockedPlate, frame: np.ndarray, d: Detection) -> None:
-        image = self._save_snapshot(frame, d.box, locked)
-        label = self.source.label if self.source else ""
-        entry = self.store.add(
-            locked.plate,
-            locked.confidence,
-            reads=locked.reads,
-            valid=d.valid,
-            camera=label,
-            image=image,
-            ts=locked.timestamp,
-        )
-        log.info("LOCKED %s (%.0f%%)", locked.plate, locked.confidence * 100)
-        self._publish({"type": "lock", "entry": entry})
+# ============================================================================================
+# Offline replay (evaluation, benchmarks)
+# ============================================================================================
 
-    def _save_snapshot(self, frame: np.ndarray, box: tuple, locked: LockedPlate) -> str | None:
-        x1, y1, x2, y2 = box
-        pad_x, pad_y = int((x2 - x1) * 0.25), int((y2 - y1) * 0.6)
-        h, w = frame.shape[:2]
-        crop = frame[max(y1 - pad_y, 0) : min(y2 + pad_y, h), max(x1 - pad_x, 0) : min(x2 + pad_x, w)]
-        if crop.size == 0:
-            return None
-        name = f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(locked.timestamp))}-{locked.plate}.jpg"
-        ok = cv2.imwrite(str(self.snapshot_dir / name), crop, [cv2.IMWRITE_JPEG_QUALITY, 88])
-        return name if ok else None
+
+def replay_video(  # noqa: PLR0913
+    path: str | Path,
+    camera: CameraConfig,
+    bundle: ModelBundle,
+    db: Database,
+    evidence: EvidenceStore,
+    settings: Settings,
+    *,
+    every_nth: int = 1,
+    max_frames: int | None = None,
+    start_ts: float = 0.0,
+    progress: Callable[[int, int], None] | None = None,
+) -> tuple[list[dict], CameraPipeline]:
+    """Process a recorded clip frame by frame. Timestamps are `start_ts + frame_index / fps`, so
+    results do not depend on how fast this PC is. Returns (events, pipeline with timings)."""
+    cap = cv2.VideoCapture(str(path))
+    if not cap.isOpened():
+        raise ValueError(f"cannot open video {path}")
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    pipeline = CameraPipeline(camera, bundle, db, evidence, lambda: settings, live=False)
+    events: list[dict] = []
+    idx = 0
+    try:
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            if idx % every_nth == 0:
+                events += pipeline.process_frame(frame, start_ts + idx / fps)
+                if progress:
+                    progress(idx, total)
+            idx += 1
+            if max_frames and idx >= max_frames:
+                break
+    finally:
+        cap.release()
+    events += pipeline.flush()
+    return events, pipeline
+
+
+__all__ = ["CameraPipeline", "CameraWorker", "Engine", "public_event", "replay_video"]

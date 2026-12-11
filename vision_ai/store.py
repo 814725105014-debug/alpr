@@ -35,7 +35,7 @@ class EntryStore:
         with self._lock:
             self._db.executescript(SCHEMA)
 
-    def add(  # noqa: PLR0913
+    def add(
         self,
         plate: str,
         confidence: float,
@@ -54,7 +54,9 @@ class EntryStore:
                 (plate, confidence, reads, int(valid), camera, image, ts),
             )
             self._db.commit()
-            row = self._db.execute("SELECT * FROM entries WHERE id = ?", (cur.lastrowid,)).fetchone()
+            row = self._db.execute(
+                "SELECT * FROM entries WHERE id = ?", (cur.lastrowid,)
+            ).fetchone()
         return dict(row)
 
     def list(self, limit: int = 100, query: str = "") -> list[dict]:

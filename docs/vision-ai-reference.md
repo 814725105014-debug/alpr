@@ -1,0 +1,199 @@
+# VISION AI: operating reference
+
+Contents: [dashboard](#dashboard) · [how a vehicle becomes an event](#how-a-vehicle-becomes-an-event) ·
+[review workflow](#review-workflow) · [database](#database) · [evidence images](#evidence-images) ·
+[HTTP API](#http-api) · [security](#security) · [privacy and retention](#privacy-and-retention) ·
+[troubleshooting](#troubleshooting)
+
+## Dashboard
+
+Open <http://127.0.0.1:8000> and sign in. Tabs depend on your role.
+
+| Tab | What it shows |
+|---|---|
+| **Live** | Camera video with vehicle and plate boxes, the virtual line, timings (camera fps, AI fps, time per stage, reconnects), the latest vehicles as they are logged, today's counts. Choose the camera at the top when there are several. |
+| **History** | Search by plate (partial, e.g. `TN45`), date and time, direction, vehicle type, recognition status, camera. Click a row for the evidence (full frame, vehicle, plate crop), per-character OCR confidence, OCR candidates, review history and *All visits of this plate*. **Export CSV** exports every matching row (no row limit). |
+| **Analytics** | Entries, exits, unknown direction, unique trusted plates, traffic by hour (stacked IN/OUT/unknown), last 7 days, vehicle types, recognition outcomes, frequent vehicles, and the **approximate** on-campus count. |
+| **Review** (operator, admin) | Readings the system was not sure about. See [review workflow](#review-workflow). |
+| **Settings** (admin) | Cameras (add, test, draw line), detection and recognition thresholds, storage and security, users, system health, activity log. |
+
+**Plates on screen.** A solid plate is trusted (auto-accepted, confirmed or corrected). A **dashed** plate
+is only the best guess for an uncertain reading; it is not a registration and is not counted as a trusted
+plate anywhere. *no plate read* means the vehicle passed but no plate could be read.
+
+**On campus (approx.)** is the number of trusted plates whose latest event today is IN. A missed or
+misread exit leaves a vehicle "on campus", and vehicles without a readable plate are not counted. Use it
+as a guide only.
+
+## How a vehicle becomes an event
+
+1. **Detect.** Each processed frame finds vehicles (YOLOX) and plates (YOLO-v9). With *Skip inference when
+   nothing moves* on, an unchanged scene costs almost nothing.
+2. **Track.** A ByteTrack-style tracker follows each vehicle across frames (two-stage matching of strong and
+   weak detections, so a vehicle partly hidden for a moment keeps its identity). A plate seen without a
+   vehicle box (e.g. a close-up motorcycle) gets its own track.
+3. **Read.** Each plate is assigned to the vehicle that contains it. Plates that are too small or too blurry
+   are skipped. Up to *Max OCR reads per vehicle* readings are taken, and reading stops early once
+   *Stop after N agreeing reads* readings agree. The sharpest frames are kept as evidence.
+4. **Vote.** When the vehicle leaves, readings that differ by at most one character are grouped as the same
+   plate, and each character position is voted on, weighted by OCR confidence, sharpness and plate size. One
+   bad frame (`TN45AB1Z34` among several `TN45AB1234`) does not split the vehicle into two.
+5. **Direction.** In entry/exit lane mode it is fixed. In line mode the vehicle's path (bottom-centre of its
+   box) must cross the line by the margin; a vehicle that turned back is UNKNOWN with the reason recorded.
+6. **Decide.** The reading is **accepted** only if all of these hold: overall confidence ≥ *Auto-accept
+   confidence*, weakest character ≥ *Weakest character at least*, enough matching reads, agreement ≥ the
+   minimum, and (by default) a valid Indian format. Very low confidence with too few reads is **rejected**
+   (kept, but hidden from counts). Everything else is **pending** and goes to the review queue with the
+   reasons listed. Nothing uncertain is ever stored as a confirmed registration.
+7. **De-duplicate.** If the same plate, camera and direction was logged within *Merge duplicates within*
+   seconds (e.g. the vehicle stopped and the tracker lost it), the passages are merged into one event
+   (`merged_tracks` counts them) instead of creating a second one.
+8. **Store.** One event row per passage with all the data above, the model versions and up to three evidence
+   images, then pushed live to every open dashboard.
+
+## Review workflow
+
+The *Review* tab lists pending readings, newest first, with the photo, the reason, the raw OCR
+output and the alternative candidates (click one to use it).
+
+- **Confirm** if the plate is right. Status becomes *confirmed*.
+- Type the right plate and **Save correction**. Status becomes *corrected*.
+- **Reject** if it is not a vehicle passage (a person, a reflection, a duplicate). It stays in the database
+  but is excluded from counts.
+- Direction and vehicle type can be fixed at the same time; a note is optional.
+
+The original OCR output (`plate_raw`, `plate_candidate`) is never overwritten. Every decision is stored in
+the `reviews` table (who, when, old → new) and in the activity log. Confirmed and corrected readings are
+the only ones exported for training.
+
+## Database
+
+`data/vision_ai.db`, SQLite in WAL mode (safe against power loss, readers never block the camera). The
+schema is upgraded automatically on start by numbered migrations recorded in `schema_migrations`; each
+migration runs in one transaction, so a failed upgrade leaves the old schema intact. A prototype database
+(`entries` table) is upgraded in place and its rows are copied into `events` (ids `legacy-<n>`, status
+*accepted* if the plate was a valid Indian format, otherwise *pending*).
+
+| Table | Contents |
+|---|---|
+| `events` | One row per vehicle passage: time (`ts`, `first_seen`, `last_seen`, Unix seconds), `camera_id`, `track_id`, `direction` (IN/OUT/UNKNOWN) and `direction_reason`, `vehicle_type` and confidence, `plate` (trusted plate or empty), `plate_candidate` (best guess), `plate_raw` (OCR output), `plate_normalized`, `ocr_confidence`, `min_char_confidence`, `char_confidences` (JSON), `det_confidence`, `reads`, `agreement`, `format_valid`, `status` (accepted/pending/rejected/confirmed/corrected) and `status_reason`, `candidates` (JSON), `model_version`, image paths, `track_boxes` (JSON path), `merged_tracks`, `reviewed_by/at`. |
+| `reviews` | Every confirm/correct/reject with old and new values, user, note and time. |
+| `settings` | Saved settings (JSON per section). |
+| `cameras` | Camera configuration (JSON). Addresses may contain credentials: protect the file. |
+| `users`, `sessions` | Accounts (scrypt password hashes) and sign-in sessions (only a SHA-256 of each session token is stored). |
+| `audit_log` | Sign-ins, failed sign-ins, reviews, exports, deletions and configuration changes. |
+| `schema_migrations` | Applied migrations. |
+
+### Inspecting records
+
+With the system running or stopped (WAL allows reading at any time):
+
+```powershell
+python -c "import sqlite3; c=sqlite3.connect('data/vision_ai.db'); [print(r) for r in c.execute(\"SELECT datetime(ts,'unixepoch','localtime'), direction, plate, plate_candidate, status, status_reason FROM events ORDER BY ts DESC LIMIT 20\")]"
+```
+
+or open the file in [DB Browser for SQLite](https://sqlitebrowser.org/) (read-only mode recommended). Useful
+queries:
+
+```sql
+-- today's trusted entries
+SELECT datetime(ts,'unixepoch','localtime') AS time, plate, vehicle_type FROM events
+WHERE status IN ('accepted','confirmed','corrected') AND direction='IN' AND ts >= strftime('%s','now','start of day');
+-- what reviewers changed
+SELECT e.plate_raw, r.old_plate, r.new_plate, r.username, datetime(r.ts,'unixepoch','localtime') FROM reviews r JOIN events e ON e.id = r.event_id;
+-- integrity check
+PRAGMA integrity_check;
+```
+
+**Backup:** stop the system and copy `data/` (database and evidence), or with it running use
+`sqlite3 data/vision_ai.db ".backup backup.db"`.
+
+## Evidence images
+
+Stored under `data/evidence/YYYY/MM/DD/<event id>_<kind>.jpg`, where kind is `frame` (whole camera
+image with the boxes), `vehicle` (vehicle crop) or `plate` (plate crop). Open them from the event details
+in the dashboard, or find the path in the event row (`frame_image`, `plate_image`, `vehicle_image`,
+relative to `data/evidence`). Files are written atomically and only through the event id; the web server
+never serves a path taken from a request.
+
+## HTTP API
+
+The dashboard uses this JSON API. All endpoints except `/`, `/api/health` and `/api/login` need a signed-in
+session cookie; every request that changes something must also send the header `X-VisionAI: 1`
+(cross-site request protection). Interactive API docs are disabled.
+
+| Method and path | Role | Purpose |
+|---|---|---|
+| `GET /api/health` | none | Liveness; whether any user exists |
+| `POST /api/login` `{username, password}` | none | Sign in (5 failures in 5 min lock that user/address for 5 min) |
+| `POST /api/logout`, `GET /api/me` | any | Sign out / who am I |
+| `GET /api/status` | security | Models, cameras (fps, latency, reconnects, errors), CPU/RAM/GPU/disk, database, storage |
+| `GET /api/events?plate=&start=&end=&direction=&vehicle_type=&status=&camera_id=&limit=&offset=` | security | Search (max 1000 per page; `total` gives the full count) |
+| `GET /api/events.csv?…same filters…` | security | Streaming CSV of every match (audited) |
+| `GET /api/events/{id}` | security | One event with its reviews |
+| `GET /api/events/{id}/image/{frame\|vehicle\|plate}` | security | Evidence image |
+| `GET /api/plates/{plate}/history` | security | All events of a plate |
+| `GET /api/analytics?days=7` | security | Counts, hourly, daily, types, frequent plates, on-campus estimate (`approximate: true`) |
+| `GET /api/cameras` | security | Cameras with redacted addresses |
+| `GET /api/cameras/{id}/snapshot.jpg`, `GET /video/{id}` | security | Latest frame / MJPEG live video |
+| `GET /events` | security | Server-sent events: `event`, `event_updated`, `cameras` |
+| `GET /api/review?status=pending` | operator | Review queue |
+| `POST /api/events/{id}/review` `{action: confirm\|correct\|reject, plate?, direction?, vehicle_type?, note?}` | operator | Review a reading |
+| `DELETE /api/events/{id}` | admin | Delete an event and its images (audited) |
+| `GET/PUT /api/settings` | admin | Read / change settings (validated; unknown fields rejected) |
+| `POST /api/cameras`, `DELETE /api/cameras/{id}` | admin | Add or change / remove a camera (address policy enforced) |
+| `POST /api/cameras/test` `{source}`, `POST /api/cameras/{id}/test` | admin | Try to open a camera |
+| `GET/POST /api/users`, `DELETE /api/users/{name}` | admin | Accounts (the last admin cannot be removed or demoted) |
+| `GET /api/audit`, `POST /api/retention/run` | admin | Activity log / apply retention now |
+| `GET /api/entries?q=&limit=` | security | Prototype-compatible event list (newest first) |
+
+## Security
+
+- Listens on `127.0.0.1` only unless started with `--host … --allow-lan`; refuses public IP addresses and
+  refuses LAN mode before an admin account exists. Do not expose it to the internet; for LAN use prefer
+  HTTPS (`--ssl-certfile/--ssl-keyfile` or a reverse proxy).
+- Accounts with roles; scrypt password hashes; random 256-bit session tokens in an HttpOnly,
+  SameSite=Strict cookie (Secure when HTTPS is used); only token hashes are stored; sessions end after
+  *Sign-in lasts (hours)* and when the password changes; sign-in throttling; constant-time comparison.
+- Every state change needs the `X-VisionAI` header, which a cross-site form cannot send.
+- Camera addresses are restricted to private networks, allow-listed hostnames, USB indexes and files in
+  `data/videos` (no `file://`, no other paths, no public hosts), which prevents the server being used to
+  reach other machines or read local files. Camera credentials are removed from every response, log line
+  and audit entry; `{env:NAME}` keeps them out of the database.
+- Evidence is served only by event id and image kind; paths from requests are never used.
+- Strict Content-Security-Policy, `X-Frame-Options: DENY`, no-store caching for API responses, no external
+  scripts, fonts or CDNs.
+- The activity log records sign-ins (including failures), reviews, exports, deletions and settings, camera
+  and user changes.
+
+## Privacy and retention
+
+VISION AI records vehicle number plates and images of the gate area, which can show people. It does not
+do face recognition or identify people. Recommended practice:
+
+- Put up a notice at the gate that vehicle numbers are recorded for campus security.
+- Give accounts only to people who need them, with the lowest role that works.
+- Keep the defaults or shorter: images are deleted after **30 days**, events after **365 days**, and the
+  oldest images are deleted first when evidence storage passes **20 GB** (*Settings → Storage and
+  security*). Retention runs every hour; *Apply retention now* runs it immediately.
+- Exports (CSV, training crops) leave the system's protection; store and delete them accordingly.
+- Protect `data/` (it contains plates, images and camera addresses) with Windows account permissions and
+  disk encryption (BitLocker).
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| `Models not installed` on the dashboard or at start | Run `python -m vision_ai models download` (internet needed once), then `models verify`. |
+| `already running with data folder` | Another copy is running (perhaps in another window or as a service). Stop it first. |
+| Camera *offline* | *Test connection* in the camera editor shows the error. Phone: same Wi-Fi? app still running and screen not locked? IP changed? RTSP: correct path and password? Open the address in VLC on the gate PC. |
+| Camera address refused | Only private-network IPs are allowed; use the IP instead of a hostname or ask an admin to allow the hostname. Video files must be inside `data/videos`. |
+| Very low AI fps | See *Speed* in [setup](vision-ai-setup.md#7-speed-on-your-pc): smaller models, lower max fps, motion gate on, lower camera resolution, or a GPU. |
+| Vehicles logged but no plate read | Plates too small (< 60 px wide), blurred or at a steep angle. Move/zoom the camera; check the *System health* counters `ocr_skipped_small` and `ocr_skipped_blur`. |
+| Wrong IN/OUT | Flip *Entering vehicles end up on the* for that camera, or move the line to where vehicles fully cross. |
+| Too many pending readings | Expected at first: check the review reasons. Improve camera placement before lowering thresholds; lowering *Auto-accept confidence* means more wrong plates accepted. |
+| Can't sign in from another PC | Started with `--host 0.0.0.0 --allow-lan`? Windows firewall allows the port? |
+| Forgot the admin password | On the gate PC: `python -m vision_ai user passwd admin`. |
+| Database error after a crash | Stop the system and run `PRAGMA integrity_check;` (above); restore `data/` from backup if it is not `ok`. |
+
+Logs are printed to the console window that runs `python -m vision_ai run`.

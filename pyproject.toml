@@ -1,7 +1,7 @@
 [project]
-name = "fast-alpr"
-version = "0.4.0"
-description = "VISION AI - Fast Automatic License Plate Recognition (based on fast-alpr)."
+name = "vision-ai"
+version = "0.5.0"
+description = "VISION AI: local campus gate ANPR (vehicle detection, tracking, plate OCR, entry/exit log), built on fast-alpr."
 authors = [{ name = "ankandrew", email = "61120139+ankandrew@users.noreply.github.com" }]
 requires-python = ">=3.10,<4.0"
 readme = "README.md"
@@ -36,7 +36,7 @@ classifiers = [
 ]
 dependencies = [
     "fast-plate-ocr>=1.1.0",
-    "open-image-models>=0.5.1",
+    "open-image-models>=0.6.0",
     "opencv-python-headless>=4.9.0.80",
 ]
 
@@ -44,7 +44,7 @@ dependencies = [
 vision-ai = "vision_ai.__main__:main"
 
 [project.optional-dependencies]
-dashboard = ["fastapi>=0.110", "uvicorn>=0.30"]
+dashboard = ["fastapi>=0.110", "uvicorn>=0.30", "psutil>=5.9"]
 onnx = ["onnxruntime>=1.19.2"]
 onnx-gpu = ["onnxruntime-gpu>=1.19.2"]
 onnx-openvino = ["onnxruntime-openvino>=1.19.2"]
@@ -113,9 +113,14 @@ select = [
     # pandas-vet
     "PD",
 ]
-ignore = ["N812", "PLR2004", "PD011"]
+# PLR0917 mirrors pylint's disabled too-many-positional-arguments below.
+ignore = ["N812", "PLR2004", "PD011", "PLR0917"]
 fixable = ["ALL"]
 unfixable = []
+
+[tool.ruff.lint.per-file-ignores]
+# Test scenes use upper-case W/H box names, long literal fixtures and unpacked-but-unused values.
+"tests/**" = ["N806", "E501", "RUF059", "ARG002", "PLC0415", "SIM105"]
 
 [tool.ruff.lint.pylint]
 max-args = 8
@@ -125,6 +130,13 @@ line-ending = "lf"
 
 [tool.mypy]
 disable_error_code = "import-untyped"
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+# open-image-models >= 0.6 types predict() as single-or-batch; the upstream fast_alpr code
+# only passes single images. Kept unmodified to preserve the upstream library.
+module = "fast_alpr.default_detector"
+disable_error_code = ["return-value"]
 
 [tool.pylint.typecheck]
 generated-members = ["cv2.*"]
@@ -141,7 +153,19 @@ signature-mutators = [
 max-line-length = 100
 
 [tool.pylint."messages control"]
-disable = ["missing-class-docstring", "missing-function-docstring", "too-many-positional-arguments"]
+# Size/complexity limits are enforced by Ruff (PLR09xx) with explicit, commented exceptions.
+disable = [
+    "missing-class-docstring",
+    "missing-function-docstring",
+    "too-many-positional-arguments",
+    "too-many-arguments",
+    "too-many-locals",
+    "too-many-statements",
+    "too-many-branches",
+    "too-many-instance-attributes",
+    "too-many-public-methods",
+    "duplicate-code",
+]
 
 [tool.pylint.design]
 max-args = 8

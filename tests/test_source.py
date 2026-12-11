@@ -1,3 +1,6 @@
+"""Camera address parsing and the reconnecting capture thread."""
+
+# pylint: disable=redefined-outer-name,import-outside-toplevel,invalid-name  # pytest fixtures, scene names
 import cv2
 import numpy as np
 import pytest

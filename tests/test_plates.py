@@ -1,14 +1,26 @@
+"""Indian plate normalisation and validation."""
+
 import pytest
 
-from vision_ai.plates import correct_indian, format_plate, is_valid_indian, mean_confidence, normalize
+from vision_ai.plates import (
+    correct_indian,
+    format_plate,
+    is_valid_indian,
+    mean_confidence,
+    normalize,
+)
 
 
-@pytest.mark.parametrize("raw,expected", [("tn 45 ab-1234", "TN45AB1234"), (" mh12 de 1433 ", "MH12DE1433"), ("", "")])
+@pytest.mark.parametrize(
+    "raw,expected", [("tn 45 ab-1234", "TN45AB1234"), (" mh12 de 1433 ", "MH12DE1433"), ("", "")]
+)
 def test_normalize(raw, expected):
     assert normalize(raw) == expected
 
 
-@pytest.mark.parametrize("plate", ["TN45AB1234", "TN45A1234", "MH12DE1433", "DL1CAB1234", "22BH1234AA"])
+@pytest.mark.parametrize(
+    "plate", ["TN45AB1234", "TN45A1234", "MH12DE1433", "DL1CAB1234", "22BH1234AA"]
+)
 def test_valid_indian(plate):
     assert is_valid_indian(plate)
 
@@ -53,5 +65,5 @@ def test_mean_confidence_accepts_float_list_or_none():
 
 
 def test_valid_looking_plates_are_never_rewritten():
-    # TN4SAB1234 is a legal shape (1-digit district, 3-letter series): leave it for a human to check.
+    # TN4SAB1234 is a legal shape (1-digit district, 3-letter series): a human checks it.
     assert correct_indian("TN4SAB1234") == "TN4SAB1234"
