@@ -2,9 +2,9 @@ name: "CodeQL Analysis"
 
 on:
   pull_request:
-    branches: [ master ]
+    branches: [ main ]
   push:
-    branches: [ master ]
+    branches: [ main ]
   schedule:
     - cron: '31 0 * * 1'
 permissions:

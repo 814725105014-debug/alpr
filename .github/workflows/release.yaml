@@ -6,17 +6,11 @@ jobs:
   test:
     uses: ./.github/workflows/test.yaml
 
-  publish-to-pypi:
-    name: Build and Publish to PyPI
+  build:
+    name: Build distributions
     needs:
       - test
-    if: "startsWith(github.ref, 'refs/tags/v')"
     runs-on: ubuntu-latest
-    environment:
-      name: pypi
-      url: https://pypi.org/p/fast-alpr
-    permissions:
-      id-token: write
     steps:
       - uses: actions/checkout@v4
 
@@ -30,13 +24,15 @@ jobs:
       - name: Build distributions (sdist + wheel)
         run: uv build --no-sources
 
-      - name: Publish distribution 📦 to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
 
   github-release:
     name: Create GitHub release
     needs:
-      - publish-to-pypi
+      - build
     runs-on: ubuntu-latest
 
     permissions:
@@ -51,6 +47,11 @@ jobs:
         with:
           version_file_path: 'pyproject.toml'
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
       - name: Create GitHub Release
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -59,7 +60,8 @@ jobs:
           gh release create "$tag" \
               --repo="$GITHUB_REPOSITORY" \
               --title="${GITHUB_REPOSITORY#*/} ${tag#v}" \
-              --generate-notes
+              --generate-notes \
+              dist/*
 
   update_docs:
     name: Update documentation

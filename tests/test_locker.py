@@ -1,3 +1,5 @@
+"""Single-instance lock."""
+
 from vision_ai.locker import LockConfig, PlateLocker
 
 

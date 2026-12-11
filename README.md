@@ -24,33 +24,35 @@ default, and for **license plate detection**, we
 use [open-image-models](https://github.com/ankandrew/open-image-models). However, you can integrate any OCR or detection
 model of your choice.
 
-## 📹 VISION AI: live camera and dashboard
+## 📹 VISION AI: campus gate system
 
-`fast-alpr` itself only reads images. The `vision_ai` package adds live cameras, plate confirmation,
-an entry log and a dashboard.
+`fast-alpr` itself only reads images. The `vision_ai` package turns it into a local gate system: vehicle
+detection and tracking, plate reading voted over each vehicle's passage, IN/OUT direction, one event per
+vehicle with photo evidence, a review queue for uncertain readings, and a signed-in dashboard. Everything
+runs on the gate PC; no cloud service is used.
 
-```bash
-pip install -e ".[dashboard]"
-python -m vision_ai --source demo                  # try it with no camera
-python -m vision_ai --source 192.168.1.7:8080      # Android phone running "IP Webcam"
-python -m vision_ai --source 0 --check             # only test that the camera opens
+```powershell
+pip install -e ".[onnx,dashboard]"
+python -m vision_ai models download          # once, about 39 MB (internet needed only here)
+python -m vision_ai user add admin --role admin
+python -m vision_ai run                      # then open http://127.0.0.1:8000
 ```
 
-Open <http://localhost:8000>. Use `--host 0.0.0.0` to open the dashboard from another device on the same Wi-Fi
-(there is no login, so use trusted networks only).
+Add cameras in the dashboard (*Settings → Cameras*): an Android phone running IP Webcam
+(`192.168.1.7:8080`), DroidCam, an RTSP CCTV camera on the local network, a USB webcam (`0`), or `demo`.
 
-| Camera | Address to enter |
+| Guide | |
 |---|---|
-| Phone with IP Webcam (Android) | `192.168.1.7:8080` (shown in the app after *Start server*) |
-| Phone with DroidCam | `192.168.1.7:4747` |
-| USB / laptop webcam | `0` (then `1`, `2`) |
-| CCTV / IP camera | `rtsp://user:password@192.168.1.20:554/stream1` |
-| Video file (loops) | `C:\clips\gate.mp4` |
-| No camera | `demo` |
+| [Installation, first start, CPU/GPU, speed](docs/vision-ai-setup.md) | |
+| [Cameras: phone step by step, RTSP, direction modes, line drawing](docs/vision-ai-cameras.md) | |
+| [Dashboard, review workflow, database, evidence, API, security, privacy, troubleshooting](docs/vision-ai-reference.md) | |
+| [Models and licences](docs/vision-ai-models.md) | |
+| [Testing and accuracy evaluation](docs/vision-ai-testing.md) | |
+| [Architecture](docs/vision-ai-architecture.md) | |
 
-You can also change the camera from the dashboard (Camera button, with a Test connection check).
-Entries and plate photos are saved in `data/`. Design notes: [`docs/vision-ai-architecture.md`](docs/vision-ai-architecture.md),
-tests: [`docs/vision-ai-testing.md`](docs/vision-ai-testing.md).
+The dashboard is only reachable from the gate PC unless started with `--host 0.0.0.0 --allow-lan`. Do not
+expose it to the internet. Accuracy on Indian plates has not been measured yet; uncertain readings go to
+the review queue instead of being recorded as registrations.
 
 ## 📋 Table of Contents
 

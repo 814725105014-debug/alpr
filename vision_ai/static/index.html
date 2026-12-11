@@ -9,7 +9,8 @@
 :root{
   --bg:#edf0f2; --surface:#fff; --surface-2:#f5f7f8; --ink:#101b24; --muted:#56666f; --line:#d5dbe0;
   --blue:#1b4b9b; --blue-ink:#fff; --green:#17794c; --green-bg:#e3f4ea; --amber:#9a5300; --amber-bg:#fdf0dc;
-  --red:#b3261e; --focus:#1b4b9b; --shadow:0 1px 2px rgba(16,27,36,.06), 0 4px 14px rgba(16,27,36,.05);
+  --red:#b3261e; --red-bg:#fbe4e2; --focus:#1b4b9b; --shadow:0 1px 2px rgba(16,27,36,.06), 0 4px 14px rgba(16,27,36,.05);
+  --in:#17794c; --out:#1b4b9b; --unk:#9a5300;
   --plate-bg:#fff; --plate-ink:#111; --plate-edge:#111;
   --display:"Bahnschrift","DIN Alternate","Roboto Condensed","Arial Narrow",system-ui,sans-serif;
   --body:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
@@ -18,506 +19,820 @@
 :root[data-theme="dark"]{
   --bg:#0b1117; --surface:#131c25; --surface-2:#192430; --ink:#e8eef2; --muted:#93a4b1; --line:#243342;
   --blue:#7aa8ff; --blue-ink:#07101f; --green:#53c98f; --green-bg:#12301f; --amber:#f2a84e; --amber-bg:#33240f;
-  --red:#ff8a80; --focus:#9dc0ff; --shadow:none;
+  --red:#ff8a80; --red-bg:#3a1714; --focus:#9dc0ff; --shadow:none; --in:#53c98f; --out:#7aa8ff; --unk:#f2a84e;
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
     --bg:#0b1117; --surface:#131c25; --surface-2:#192430; --ink:#e8eef2; --muted:#93a4b1; --line:#243342;
     --blue:#7aa8ff; --blue-ink:#07101f; --green:#53c98f; --green-bg:#12301f; --amber:#f2a84e; --amber-bg:#33240f;
-    --red:#ff8a80; --focus:#9dc0ff; --shadow:none;
+    --red:#ff8a80; --red-bg:#3a1714; --focus:#9dc0ff; --shadow:none; --in:#53c98f; --out:#7aa8ff; --unk:#f2a84e;
   }
 }
 *{box-sizing:border-box}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--body);-webkit-font-smoothing:antialiased}
-button,input,select{font:inherit;color:inherit}
+button,input,select,textarea{font:inherit;color:inherit}
 :focus-visible{outline:3px solid var(--focus);outline-offset:2px;border-radius:6px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+[hidden]{display:none!important}
 
 /* top bar */
-.top{display:flex;align-items:center;gap:16px;padding:12px clamp(14px,3vw,28px);background:var(--surface);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.top{display:flex;align-items:center;gap:14px;padding:10px clamp(14px,3vw,28px);background:var(--surface);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;flex-wrap:wrap}
 .brand{display:flex;align-items:baseline;gap:12px;min-width:0}
 .brand h1{white-space:nowrap;margin:0;font:700 22px/1 var(--display);letter-spacing:.04em}
 .brand h1 b{color:var(--blue);font-weight:700}
-.brand span{color:var(--muted);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tabs{display:flex;gap:4px;flex-wrap:wrap}
+.tab{min-height:40px;padding:0 14px;border-radius:var(--r);border:1px solid transparent;background:none;cursor:pointer;font-weight:600;color:var(--muted)}
+.tab[aria-selected="true"]{color:var(--ink);background:var(--surface-2);border-color:var(--line)}
+.tab .count{display:inline-block;min-width:20px;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--amber-bg);color:var(--amber);font-size:12px}
 .spacer{flex:1}
 .pill{display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:0 12px;border-radius:999px;background:var(--surface-2);border:1px solid var(--line);font-size:14px;white-space:nowrap}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--muted)}
-.pill[data-state="live"] .dot{background:var(--green);box-shadow:0 0 0 0 rgba(23,121,76,.5);animation:pulse 2s infinite}
+.pill[data-state="live"] .dot{background:var(--green)}
 .pill[data-state="down"] .dot{background:var(--red)}
-@keyframes pulse{70%{box-shadow:0 0 0 7px rgba(23,121,76,0)}100%{box-shadow:0 0 0 0 rgba(23,121,76,0)}}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 16px;border-radius:var(--r);border:1px solid var(--line);background:var(--surface);cursor:pointer;font-weight:600;transition:background .15s,border-color .15s}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:0 14px;border-radius:var(--r);border:1px solid var(--line);background:var(--surface);cursor:pointer;font-weight:600;transition:background .15s,border-color .15s;text-decoration:none;color:inherit}
 .btn:hover{background:var(--surface-2);border-color:var(--muted)}
 .btn.primary{background:var(--blue);color:var(--blue-ink);border-color:var(--blue)}
-.btn.primary:hover{filter:brightness(1.08)}
-.btn.icon{width:44px;padding:0}
-a.btn{color:inherit;text-decoration:none}
-.row .info .plate{align-self:flex-start}
+.btn.good{background:var(--green);color:#fff;border-color:var(--green)}
+.btn.danger{color:var(--red)}
+.btn.icon{width:40px;padding:0}
 .btn[disabled]{opacity:.55;cursor:progress}
+.user{color:var(--muted);font-size:14px}
 
-/* layout */
-main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(320px,1fr);gap:20px;padding:20px clamp(14px,3vw,28px) 40px;max-width:1500px;margin:0 auto}
-.col{display:flex;flex-direction:column;gap:20px;min-width:0}
-.panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
-.panel>header{display:flex;align-items:center;gap:12px;padding:14px 16px 0}
+main{padding:18px clamp(14px,3vw,28px) 40px;max-width:1560px;margin:0 auto}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);min-width:0}
+.panel>header{display:flex;align-items:center;gap:12px;padding:14px 16px 0;flex-wrap:wrap}
 .panel h2{margin:0;font:600 17px/1.2 var(--display);letter-spacing:.02em}
-.panel .sub{color:var(--muted);font-size:13px}
+.panel .body{padding:14px 16px 16px}
+.sub{color:var(--muted);font-size:13px}
+.grid{display:grid;gap:18px}
+.live{grid-template-columns:minmax(0,1.6fr) minmax(320px,1fr)}
+.two{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
 
 /* feed */
-.feed{position:relative;aspect-ratio:16/9;background:#05080b;border-radius:14px 14px 0 0;overflow:hidden}
+.camtabs{display:flex;gap:6px;flex-wrap:wrap}
+.feed{position:relative;aspect-ratio:16/9;background:#05080b;overflow:hidden;margin-top:12px}
 .feed img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
-.feed .corners{position:absolute;inset:14px;pointer-events:none;border:0}
-.feed .corners i{position:absolute;width:26px;height:26px;border:3px solid rgba(255,255,255,.55);transition:border-color .2s}
-.feed .corners i:nth-child(1){left:0;top:0;border-right:0;border-bottom:0}
-.feed .corners i:nth-child(2){right:0;top:0;border-left:0;border-bottom:0}
-.feed .corners i:nth-child(3){left:0;bottom:0;border-right:0;border-top:0}
-.feed .corners i:nth-child(4){right:0;bottom:0;border-left:0;border-top:0}
-.feed.flash .corners i{border-color:#53c98f;animation:snap .9s ease-out}
-@keyframes snap{0%{transform:scale(1.5);opacity:0}30%{opacity:1}100%{transform:scale(1)}}
-.feed .corners i{--s:1}
-.offline{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px;background:rgba(5,8,11,.86);color:#e8eef2}
+.offline{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:24px;background:rgba(5,8,11,.86);color:#e8eef2}
 .feed[data-state="down"] .offline{display:flex}
-.offline p{margin:0;max-width:34ch;color:#b4c2cc}
+.offline p{margin:0;max-width:40ch;color:#b4c2cc}
 .offline strong{font:600 20px/1.2 var(--display)}
-.hud{display:flex;flex-wrap:wrap;gap:6px 22px;padding:11px 16px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+.hud{display:flex;flex-wrap:wrap;gap:6px 20px;padding:11px 16px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
 .hud b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
 
 /* plate widget: modelled on an Indian HSRP plate */
 .plate{display:inline-flex;align-items:stretch;background:var(--plate-bg);color:var(--plate-ink);border:2px solid var(--plate-edge);border-radius:7px;overflow:hidden;font-family:var(--display);font-weight:700;line-height:1;vertical-align:middle}
-.plate .ind{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:#1b4b9b;color:#fff;padding:0 6px;font-size:.36em;letter-spacing:.06em}
-.plate .ind::before{content:"";width:.9em;height:.9em;border-radius:50%;border:2px solid #fff;opacity:.9}
+.plate .ind{display:flex;align-items:center;justify-content:center;background:#1b4b9b;color:#fff;padding:0 5px;font-size:.38em;letter-spacing:.06em}
 .plate .txt{padding:.22em .5em;letter-spacing:.07em;white-space:nowrap}
-.plate.unverified{border-style:dashed}
-.plate.s{font-size:19px}.plate.l{font-size:clamp(30px,4.4vw,48px)}
+.plate.uncertain{border-style:dashed;opacity:.85}
+.plate.none .txt{color:#777;font-style:italic;letter-spacing:0}
+.plate.s{font-size:18px}.plate.m{font-size:24px}.plate.l{font-size:clamp(28px,3.6vw,42px)}
 
-/* last lock + stats */
-.lower{display:grid;grid-template-columns:minmax(0,1fr);gap:0}
-.lock{display:flex;align-items:center;gap:20px;flex-wrap:wrap;padding:18px 16px}
-.lock .meta{display:flex;flex-direction:column;gap:4px;min-width:0}
-.lock .state{font-weight:600}
-.lock .when{color:var(--muted);font-size:14px}
-.lock .plate{transform-origin:left center}
-.lock.stamp .plate{animation:stamp .55s cubic-bezier(.2,1.4,.4,1)}
-@keyframes stamp{0%{transform:scale(1.35) rotate(-2deg);opacity:0}60%{opacity:1}100%{transform:none}}
-.badge{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:999px;font-size:12.5px;font-weight:600}
-.badge.ok{background:var(--green-bg);color:var(--green)}
-.badge.warn{background:var(--amber-bg);color:var(--amber)}
-.stats{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line)}
-.stat{padding:14px 16px;border-right:1px solid var(--line);min-width:0}
-.stat:last-child{border-right:0}
-.stat b{display:block;font:700 30px/1.1 var(--display);font-variant-numeric:tabular-nums}
-.stat span{color:var(--muted);font-size:13px}
-.chart{padding:14px 16px 16px;border-top:1px solid var(--line)}
-.chart .head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;font-size:13px;color:var(--muted)}
-.chart svg{width:100%;height:auto;max-height:130px;display:block}
-.chart .bar{fill:var(--blue);opacity:.35}
-.chart .bar.now{opacity:1}
-.chart .bar.peak{opacity:.7}
-.chart text{fill:var(--muted);font-size:10px;font-family:var(--body)}
+.badge{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:999px;font-size:12.5px;font-weight:600;white-space:nowrap}
+.badge.accepted,.badge.confirmed,.badge.corrected{background:var(--green-bg);color:var(--green)}
+.badge.pending{background:var(--amber-bg);color:var(--amber)}
+.badge.rejected{background:var(--red-bg);color:var(--red)}
+.dir{display:inline-flex;align-items:center;justify-content:center;min-width:50px;height:24px;padding:0 8px;border-radius:6px;font:700 12.5px var(--display);letter-spacing:.06em;color:#fff}
+.dir.IN{background:var(--in)}.dir.OUT{background:var(--out)}.dir.UNKNOWN{background:var(--unk)}
+:root[data-theme="dark"] .dir{color:#07101f}
 
-/* log */
-.log{display:flex;flex-direction:column;min-height:0;max-height:calc(100vh - 110px);position:sticky;top:78px}
-.log .tools{display:flex;gap:8px;padding:12px 16px 12px}
-.search{position:relative;flex:1}
-.search svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted)}
-.search input{width:100%;min-height:44px;padding:0 12px 0 40px;border-radius:var(--r);border:1px solid var(--line);background:var(--surface-2)}
-.list{list-style:none;margin:0;padding:0;overflow:auto;border-top:1px solid var(--line);flex:1}
-.row{display:grid;grid-template-columns:64px 1fr auto;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line)}
-.row:last-child{border-bottom:0}
-.row.new{animation:rowin 1.6s ease-out}
+/* event cards */
+.cards{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.card{display:grid;grid-template-columns:96px 1fr;gap:12px;padding:12px 16px;border-top:1px solid var(--line);cursor:pointer}
+.card:hover{background:var(--surface-2)}
+.card.new{animation:rowin 1.8s ease-out}
 @keyframes rowin{0%{background:var(--green-bg)}100%{background:transparent}}
-.thumb{width:64px;height:44px;border-radius:7px;background:var(--surface-2);border:1px solid var(--line);overflow:hidden;display:block}
+.thumb{width:96px;height:64px;border-radius:7px;background:var(--surface-2);border:1px solid var(--line);overflow:hidden;display:block}
 .thumb img{width:100%;height:100%;object-fit:cover;display:block}
-.row .info{display:flex;flex-direction:column;gap:4px;min-width:0}
-.row .t{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
-.row .conf{font:600 14px var(--display);font-variant-numeric:tabular-nums;text-align:right}
-.row .conf small{display:block;font:400 12px var(--body);color:var(--muted)}
-.empty{padding:36px 22px;text-align:center;color:var(--muted)}
-.empty strong{display:block;color:var(--ink);font:600 17px var(--display);margin-bottom:4px}
+.card .meta{display:flex;flex-direction:column;gap:6px;min-width:0}
+.line1{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.muted{color:var(--muted);font-size:13px}
+.num{font-variant-numeric:tabular-nums}
 
-/* dialog */
-dialog{border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);padding:0;width:min(560px,calc(100vw - 24px));box-shadow:0 24px 70px rgba(0,0,0,.35)}
-dialog::backdrop{background:rgba(5,10,15,.55)}
-.dlg{padding:20px 22px 22px;display:flex;flex-direction:column;gap:16px}
-.dlg h2{margin:0;font:700 21px var(--display)}
-.dlg h3{margin:0 0 8px;font:600 15px var(--display)}
-.presets{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
-.preset{min-height:44px;padding:8px 12px;border-radius:var(--r);border:1px solid var(--line);background:var(--surface);cursor:pointer;text-align:left;font-weight:600;font-size:14px}
-.preset[aria-pressed="true"]{border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue);background:var(--surface-2)}
-.field{display:flex;flex-direction:column;gap:6px}
-.field label{font-weight:600;font-size:14px}
-.field input[type=text],.field input[type=number]{min-height:44px;padding:0 12px;border-radius:var(--r);border:1px solid var(--line);background:var(--surface-2);width:100%}
-.hint{color:var(--muted);font-size:13.5px;margin:0}
-.result{min-height:22px;font-size:14px;font-weight:600}
+/* stats */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.kpi{padding:14px 16px;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.kpi b{display:block;font:700 30px/1.1 var(--display);font-variant-numeric:tabular-nums}
+.kpi span{color:var(--muted);font-size:13px}
+.kpi.approx b::before{content:"≈ ";color:var(--muted);font-weight:400}
+svg.chart{width:100%;height:auto;display:block}
+svg.chart text{fill:var(--muted);font-size:10px;font-family:var(--body)}
+.legend{display:flex;gap:14px;font-size:13px;color:var(--muted)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.hbar{display:grid;grid-template-columns:120px 1fr 48px;gap:10px;align-items:center;margin:6px 0;font-size:14px}
+.hbar .track{height:12px;background:var(--surface-2);border-radius:6px;overflow:hidden}
+.hbar .fill{height:100%;background:var(--blue);border-radius:6px}
+
+/* forms and tables */
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
+.field{display:flex;flex-direction:column;gap:5px;min-width:0}
+.field label,.field .lab{font-weight:600;font-size:13px}
+input[type=text],input[type=password],input[type=number],input[type=search],input[type=datetime-local],select,textarea{min-height:40px;padding:0 10px;border-radius:var(--r);border:1px solid var(--line);background:var(--surface-2);width:100%}
+textarea{padding:8px 10px;min-height:60px}
+.check{display:flex;gap:10px;align-items:center;min-height:40px}
+.check input{width:18px;height:18px}
+.hint{color:var(--muted);font-size:13px;margin:0}
+.result{min-height:20px;font-size:14px;font-weight:600}
 .result.ok{color:var(--green)}.result.bad{color:var(--red)}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.check{display:flex;gap:10px;align-items:center;min-height:44px}
-.check input{width:20px;height:20px}
-.actions{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
-hr{border:0;border-top:1px solid var(--line);margin:2px 0}
+.actions{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;align-items:center}
+.tablewrap{overflow:auto;border-top:1px solid var(--line)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:middle}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:600;background:var(--surface-2);position:sticky;top:0}
+tbody tr{cursor:pointer}
+tbody tr:hover{background:var(--surface-2)}
+.pager{display:flex;gap:10px;align-items:center;justify-content:flex-end;padding:10px 16px}
+.empty{padding:32px 22px;text-align:center;color:var(--muted)}
+.empty strong{display:block;color:var(--ink);font:600 17px var(--display);margin-bottom:4px}
+.kv{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;font-size:14px}
+.kv dt{color:var(--muted)}.kv dd{margin:0;word-break:break-word}
+.evidence{display:grid;grid-template-columns:2fr 1fr;gap:10px}
+.evidence a{display:block;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface-2);min-height:60px}
+.evidence img{width:100%;display:block}
+.evidence .side{display:flex;flex-direction:column;gap:10px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{padding:2px 8px;border:1px solid var(--line);border-radius:999px;font-size:13px;background:var(--surface-2)}
 
-@media (max-width:1020px){
-  main{grid-template-columns:minmax(0,1fr)}
-  .log{position:static;max-height:none}
-  .list{max-height:520px}
-}
-@media (max-width:560px){
-  .brand span{display:none}
-  .stats{grid-template-columns:repeat(2,1fr)}
-  .stat:nth-child(2){border-right:0}
-  .stat:nth-child(-n+2){border-bottom:1px solid var(--line)}
-  .grid2{grid-template-columns:1fr}
-  .btn .lbl{display:none}.btn.cam{width:44px;padding:0}
-}
-@media (prefers-reduced-motion:reduce){
-  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
-}
+/* review */
+.rv{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(280px,1fr);gap:16px;padding:16px;border-top:1px solid var(--line)}
+.rv .form{display:flex;flex-direction:column;gap:10px}
+.rv .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+
+/* settings */
+.settings-nav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.formgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.linebox{position:relative;background:#05080b;border-radius:10px;overflow:hidden;aspect-ratio:16/9;cursor:crosshair}
+.linebox img,.linebox canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.sysgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+pre{white-space:pre-wrap;word-break:break-word;font-size:12.5px;background:var(--surface-2);padding:10px;border-radius:8px;margin:0}
+
+/* login + dialog */
+.login{max-width:380px;margin:12vh auto;padding:26px}
+.login h2{font:700 24px var(--display);margin:0 0 4px}
+dialog{border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);padding:0;width:min(980px,calc(100vw - 24px));max-height:calc(100vh - 40px);box-shadow:0 24px 70px rgba(0,0,0,.35)}
+dialog::backdrop{background:rgba(5,10,15,.55)}
+.dlg{padding:18px 20px 20px;display:flex;flex-direction:column;gap:14px}
+.dlg h2{margin:0;font:700 20px var(--display)}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:600;z-index:20;max-width:90vw}
+
+@media (max-width:1020px){ .live{grid-template-columns:minmax(0,1fr)} .rv{grid-template-columns:1fr} }
+@media (max-width:560px){ .evidence{grid-template-columns:1fr} .card{grid-template-columns:72px 1fr} .thumb{width:72px;height:50px} .rv .grid2{grid-template-columns:1fr} }
+@media (prefers-reduced-motion:reduce){ *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important} }
 </style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.6"/></symbol>
-  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></symbol>
 </svg>
 
 <header class="top">
-  <div class="brand">
-    <h1>VISION <b>AI</b></h1>
-    <span id="gate">SRM TRP · Main gate</span>
-  </div>
+  <div class="brand"><h1>VISION <b>AI</b></h1></div>
+  <nav class="tabs" role="tablist" id="tabs" hidden>
+    <button class="tab" role="tab" data-tab="live" aria-selected="true">Live</button>
+    <button class="tab" role="tab" data-tab="history" aria-selected="false">History</button>
+    <button class="tab" role="tab" data-tab="analytics" aria-selected="false">Analytics</button>
+    <button class="tab" role="tab" data-tab="review" aria-selected="false" data-role="operator">Review<span class="count" id="reviewCount" hidden></span></button>
+    <button class="tab" role="tab" data-tab="settings" aria-selected="false" data-role="admin">Settings</button>
+  </nav>
   <div class="spacer"></div>
   <div class="pill" id="conn" data-state="idle" role="status"><i class="dot"></i><span id="connText">Starting…</span></div>
-  <button class="btn cam" id="openCam" type="button"><svg class="i"><use href="#i-cam"/></svg><span class="lbl">Camera</span></button>
+  <span class="user" id="who"></span>
+  <button class="btn" id="logout" type="button" hidden>Sign out</button>
   <button class="btn icon" id="theme" type="button" aria-label="Switch colour theme"><svg class="i"><use id="themeIcon" href="#i-moon"/></svg></button>
 </header>
 
 <main>
-  <div class="col">
-    <section class="panel" aria-label="Live camera">
-      <div class="feed" id="feed" data-state="down">
-        <img id="video" alt="Live camera view with detected plates outlined" src="">
-        <div class="corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-        <div class="offline">
-          <strong id="offTitle">Waiting for the camera</strong>
-          <p id="offBody">Connect a phone, webcam or CCTV camera to start reading plates.</p>
-          <button class="btn primary" type="button" id="offBtn">Set up camera</button>
+  <!-- sign in -->
+  <section class="panel login" id="loginView" hidden>
+    <h2>Sign in</h2>
+    <p class="hint" id="loginHint">Gate console for security staff, operators and administrators.</p>
+    <form id="loginForm" class="dlg" style="padding:14px 0 0">
+      <div class="field"><label for="lu">Username</label><input id="lu" type="text" autocomplete="username" required></div>
+      <div class="field"><label for="lp">Password</label><input id="lp" type="password" autocomplete="current-password" required></div>
+      <div class="result bad" id="loginErr" role="alert"></div>
+      <button class="btn primary" type="submit">Sign in</button>
+    </form>
+  </section>
+
+  <!-- live -->
+  <section id="view-live" class="grid live" hidden>
+    <div class="grid" style="align-content:start">
+      <section class="panel" aria-label="Live camera">
+        <header><h2>Live camera</h2><div class="camtabs" id="camTabs"></div><span class="spacer"></span><span class="sub" id="camMode"></span></header>
+        <div class="feed" id="feed" data-state="down">
+          <img id="video" alt="Live camera view with vehicles and plates outlined">
+          <div class="offline"><strong id="offTitle">No camera yet</strong><p id="offBody">An administrator can add one under Settings → Cameras.</p></div>
         </div>
-      </div>
-      <div class="hud" aria-label="Camera details">
-        <span>Source <b id="hSource">—</b></span>
-        <span>Resolution <b id="hRes">—</b></span>
-        <span>Camera <b id="hFps">—</b></span>
-        <span>Reading <b id="hDet">—</b></span>
-        <span>Plates seen <b id="hReads">0</b></span>
-      </div>
-    </section>
-
-    <section class="panel lower" aria-label="Gate summary">
-      <header><h2>Latest vehicle</h2><span class="sub" id="lockSub"></span></header>
-      <div class="lock" id="lock">
-        <div class="meta"><span class="state">No vehicle yet today</span><span class="when">A plate is logged once it is read clearly several times.</span></div>
-      </div>
-      <div class="stats" id="stats">
-        <div class="stat"><b id="sTotal">0</b><span>Entries today</span></div>
-        <div class="stat"><b id="sUnique">0</b><span>Different vehicles</span></div>
-        <div class="stat"><b id="sConf">—</b><span>Average confidence</span></div>
-        <div class="stat"><b id="sUnv">0</b><span>Need a check</span></div>
-      </div>
-      <div class="chart">
-        <div class="head"><span>Entries by hour, today</span><span id="peak"></span></div>
-        <svg id="hours" viewBox="0 0 480 92" role="img" aria-label="Entries by hour"></svg>
-      </div>
-    </section>
-  </div>
-
-  <section class="panel log" aria-label="Entry log">
-    <header>
-      <h2>Entry log</h2><span class="sub" id="logCount"></span>
-      <span class="spacer"></span>
-      <a class="btn" id="csv" href="/api/entries.csv" download><svg class="i"><use href="#i-down"/></svg><span class="lbl">Export</span></a>
-    </header>
-    <div class="tools">
-      <div class="search"><svg class="i"><use href="#i-search"/></svg>
-        <label class="sr" for="q">Search plate number</label>
-        <input id="q" type="search" placeholder="Search plate, e.g. TN45" autocomplete="off" inputmode="text">
-      </div>
+        <div class="hud" id="hud"></div>
+      </section>
+      <section class="kpis" id="liveKpis"></section>
     </div>
-    <ul class="list" id="list"></ul>
+    <section class="panel" aria-label="Latest vehicles">
+      <header><h2>Latest vehicles</h2><span class="sub">Newest first. Click for details.</span></header>
+      <ul class="cards" id="latest" style="margin-top:10px"></ul>
+    </section>
+  </section>
+
+  <!-- history -->
+  <section id="view-history" hidden>
+    <section class="panel">
+      <header><h2>Vehicle history</h2><span class="sub" id="histCount"></span><span class="spacer"></span>
+        <a class="btn" id="csv" href="#" download><svg class="i"><use href="#i-down"/></svg>Export CSV</a></header>
+      <form class="body filters" id="histForm">
+        <div class="field"><label for="fPlate">Plate</label><input id="fPlate" type="search" placeholder="e.g. TN45" autocomplete="off"></div>
+        <div class="field"><label for="fFrom">From</label><input id="fFrom" type="datetime-local"></div>
+        <div class="field"><label for="fTo">To</label><input id="fTo" type="datetime-local"></div>
+        <div class="field"><label for="fDir">Direction</label><select id="fDir"><option value="">All</option><option>IN</option><option>OUT</option><option>UNKNOWN</option></select></div>
+        <div class="field"><label for="fType">Vehicle</label><select id="fType"><option value="">All</option></select></div>
+        <div class="field"><label for="fStatus">Recognition</label><select id="fStatus">
+          <option value="">All</option><option value="accepted,confirmed,corrected">Trusted</option><option value="accepted">Auto-accepted</option>
+          <option value="confirmed,corrected">Human-verified</option><option value="pending">Pending review</option><option value="rejected">Rejected</option></select></div>
+        <div class="field"><label for="fCam">Camera</label><select id="fCam"><option value="">All</option></select></div>
+        <div class="actions"><button class="btn" type="reset">Clear</button><button class="btn primary" type="submit">Search</button></div>
+      </form>
+      <div class="tablewrap"><table><thead><tr><th>Time</th><th>Dir</th><th>Plate</th><th>Vehicle</th><th>Status</th><th>OCR</th><th>Camera</th><th>Evidence</th></tr></thead><tbody id="histBody"></tbody></table></div>
+      <div class="pager"><span class="sub" id="pageInfo"></span><button class="btn" id="prev" type="button">Previous</button><button class="btn" id="next" type="button">Next</button></div>
+    </section>
+  </section>
+
+  <!-- analytics -->
+  <section id="view-analytics" class="grid" hidden>
+    <section class="kpis" id="anKpis"></section>
+    <div class="grid two">
+      <section class="panel"><header><h2>Traffic by hour, today</h2><span class="spacer"></span><span class="legend"><span><i style="background:var(--in)"></i>IN</span><span><i style="background:var(--out)"></i>OUT</span><span><i style="background:var(--unk)"></i>Unknown</span></span></header><div class="body"><svg class="chart" id="hourly" viewBox="0 0 480 150" role="img"></svg></div></section>
+      <section class="panel"><header><h2>Last 7 days</h2></header><div class="body"><svg class="chart" id="daily" viewBox="0 0 480 150" role="img"></svg></div></section>
+      <section class="panel"><header><h2>Vehicle types, today</h2></header><div class="body" id="types"></div></section>
+      <section class="panel"><header><h2>Frequent vehicles, 7 days</h2></header><div class="body" id="frequent"></div></section>
+      <section class="panel"><header><h2>Recognition outcome, today</h2></header><div class="body" id="outcomes"></div></section>
+      <section class="panel"><header><h2>On campus now (approximate)</h2></header><div class="body"><p class="hint">Plates whose most recent trusted event today is IN. Missed or misread exits, and vehicles whose plate was not read, make this inaccurate. Use it as a guide only.</p><div class="chips" id="onCampus" style="margin-top:10px"></div></div></section>
+    </div>
+  </section>
+
+  <!-- review -->
+  <section id="view-review" hidden>
+    <section class="panel">
+      <header><h2>Review queue</h2><span class="sub" id="rvCount"></span><span class="spacer"></span>
+        <label class="sr" for="rvStatus">Show</label><select id="rvStatus" style="width:auto"><option value="pending">Pending</option><option value="rejected">Rejected</option></select></header>
+      <p class="hint" style="padding:8px 16px 0">Check each reading against the photo. Confirm if the plate is right, type the correct plate if not, or reject if this is not a vehicle passage. The original OCR output is always kept.</p>
+      <div id="rvList" style="margin-top:12px"></div>
+    </section>
+  </section>
+
+  <!-- settings -->
+  <section id="view-settings" hidden>
+    <nav class="settings-nav" id="setNav">
+      <button class="btn" data-set="cameras">Cameras</button><button class="btn" data-set="recognition">Detection and recognition</button>
+      <button class="btn" data-set="storage">Storage and security</button><button class="btn" data-set="users">Users</button>
+      <button class="btn" data-set="system">System health</button><button class="btn" data-set="audit">Activity log</button>
+    </nav>
+    <div id="setBody"></div>
   </section>
 </main>
 
+<dialog id="detail" aria-labelledby="dTitle"><div class="dlg" id="detailBody"></div></dialog>
 <div class="sr" aria-live="polite" id="announce"></div>
-
-<dialog id="dlg" aria-labelledby="dlgTitle">
-  <form class="dlg" method="dialog" id="camForm">
-    <h2 id="dlgTitle">Camera</h2>
-    <div>
-      <h3>Camera type</h3>
-      <div class="presets" id="presets" role="group" aria-label="Camera type">
-        <button type="button" class="preset" data-p="phone" aria-pressed="true">Phone as camera</button>
-        <button type="button" class="preset" data-p="droid" aria-pressed="false">DroidCam</button>
-        <button type="button" class="preset" data-p="usb" aria-pressed="false">USB webcam</button>
-        <button type="button" class="preset" data-p="rtsp" aria-pressed="false">CCTV / RTSP</button>
-        <button type="button" class="preset" data-p="demo" aria-pressed="false">Demo image</button>
-      </div>
-    </div>
-    <div class="field">
-      <label for="src">Camera address</label>
-      <input id="src" type="text" autocomplete="off" spellcheck="false" placeholder="192.168.1.7:8080">
-      <p class="hint" id="srcHint"></p>
-    </div>
-    <div class="result" id="testResult" role="status" aria-live="polite"></div>
-    <div class="actions">
-      <button class="btn" type="button" id="testBtn">Test connection</button>
-      <button class="btn primary" type="button" id="useBtn">Use this camera</button>
-    </div>
-    <hr>
-    <div>
-      <h3>When to log a plate</h3>
-      <div class="grid2">
-        <div class="field"><label for="minReads">Clear reads needed</label><input id="minReads" type="number" min="1" max="10"></div>
-        <div class="field"><label for="cooldown">Same plate again after (seconds)</label><input id="cooldown" type="number" min="0" max="3600"></div>
-        <div class="field"><label for="minConf">Minimum confidence (%)</label><input id="minConf" type="number" min="0" max="100"></div>
-        <label class="check"><input type="checkbox" id="reqValid"> Only log Indian-format plates</label>
-      </div>
-    </div>
-    <div class="actions">
-      <button class="btn" value="cancel" formnovalidate>Close</button>
-      <button class="btn primary" type="button" id="saveSettings">Save settings</button>
-    </div>
-  </form>
-</dialog>
 
 <script>
 (() => {
 "use strict";
-const $ = (s) => document.querySelector(s);
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const STATES = new Set("AN AP AR AS BR CG CH DD DL DN GA GJ HP HR JH JK KA KL LA LD MH ML MN MP MZ NL OD OR PB PY RJ SK TN TR TS UK UP WB".split(" "));
-const PRESETS = {
-  phone:{v:"",ph:"192.168.1.7:8080",hint:"Install the free “IP Webcam” app on an Android phone, tap Start server, and type the address it shows. Phone and PC must be on the same Wi-Fi."},
-  droid:{v:"",ph:"192.168.1.7:4747",hint:"Open DroidCam on the phone and type the Wi-Fi address it shows."},
-  usb:{v:"0",ph:"0",hint:"0 is the first webcam. Try 1 or 2 if you have several."},
-  rtsp:{v:"",ph:"rtsp://user:password@192.168.1.20:554/stream1",hint:"Use the RTSP link from your camera or recorder. The password stays on this computer."},
-  demo:{v:"demo",ph:"demo",hint:"Plays a sample photo so you can try the dashboard without a camera."}
-};
-let preset = "phone", live = false, entries = [], lastId = 0;
+const LEVEL = {security: 1, operator: 2, admin: 3};
+const TYPES = ["motorcycle","scooter","car","bus","van","truck","auto_rickshaw","bicycle","unknown"];
+let me = null, cameras = [], activeCam = null, latest = [], page = 0, es = null, statusTimer = null;
 
-const tryLS = (fn) => { try { return fn(); } catch { return null; } };
-function setTheme(t){
-  document.documentElement.dataset.theme = t;
-  $("#themeIcon").setAttribute("href", t === "dark" ? "#i-sun" : "#i-moon");
-  tryLS(() => localStorage.setItem("vai-theme", t));
+/* ---------- helpers ---------- */
+function h(tag, attrs = {}, ...kids){
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})){
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "text") el.textContent = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()){ if (kid == null || kid === false) continue; el.append(kid.nodeType ? kid : String(kid)); }
+  return el;
 }
-const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-setTheme(tryLS(() => localStorage.getItem("vai-theme")) || (dark ? "dark" : "light"));
+const tryLS = (fn) => { try { return fn(); } catch { return null; } };
+function setTheme(t){ document.documentElement.dataset.theme = t; $("#themeIcon").setAttribute("href", t === "dark" ? "#i-sun" : "#i-moon"); tryLS(() => localStorage.setItem("vai-theme", t)); }
+setTheme(tryLS(() => localStorage.getItem("vai-theme")) || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
 $("#theme").onclick = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
-
+function toast(msg){ const t = h("div", {class: "toast", role: "status", text: msg}); document.body.append(t); setTimeout(() => t.remove(), 3200); }
+async function api(url, {method = "GET", body} = {}){
+  const r = await fetch(url, {method, credentials: "same-origin",
+    headers: {"X-VisionAI": "1", ...(body !== undefined ? {"Content-Type": "application/json"} : {})},
+    body: body !== undefined ? JSON.stringify(body) : undefined});
+  if (r.status === 401 && url !== "/api/login"){ showLogin(); throw new Error("Please sign in."); }
+  if (!r.ok){ const d = await r.json().catch(() => ({})); throw new Error(typeof d.detail === "string" ? d.detail : r.statusText); }
+  return r.headers.get("content-type")?.includes("json") ? r.json() : r;
+}
+const can = (role) => me && LEVEL[me.role] >= LEVEL[role];
 function fmtPlate(p){
+  if (!p) return "";
   let m = /^([A-Z]{2})(\d{1,2})([A-Z]{1,3})(\d{4})$/.exec(p);
   if (m && STATES.has(m[1])) return m.slice(1).join(" ");
   m = /^(\d{2})BH(\d{4})([A-Z]{1,2})$/.exec(p);
   return m ? `${m[1]} BH ${m[2]} ${m[3]}` : p;
 }
-function plateEl(p, valid, size){
-  const el = document.createElement("span");
-  el.className = `plate ${size}${valid ? "" : " unverified"}`;
-  el.innerHTML = '<span class="ind" aria-hidden="true">IND</span><span class="txt"></span>';
-  el.querySelector(".txt").textContent = fmtPlate(p);
-  el.setAttribute("aria-label", `Plate ${fmtPlate(p)}`);
+function plateEl(e, size = "s"){
+  const text = e.plate || e.plate_candidate;
+  const trusted = !!e.plate;
+  const el = h("span", {class: `plate ${size}${trusted ? "" : " uncertain"}${text ? "" : " none"}`,
+    "aria-label": text ? `Plate ${fmtPlate(text)}${trusted ? "" : ", not confirmed"}` : "No plate read"},
+    h("span", {class: "ind", "aria-hidden": "true", text: "IND"}), h("span", {class: "txt", text: text ? fmtPlate(text) : "no plate read"}));
+  if (!trusted && text) el.title = "Uncertain reading: not a confirmed registration";
   return el;
 }
-function badge(valid){
-  const b = document.createElement("span");
-  b.className = `badge ${valid ? "ok" : "warn"}`;
-  b.textContent = valid ? "Format OK" : "Check plate";
-  return b;
-}
+const STATUS_TEXT = {accepted: "Auto-accepted", confirmed: "Confirmed", corrected: "Corrected", pending: "Needs review", rejected: "Rejected"};
+const badge = (s) => h("span", {class: `badge ${s}`, text: STATUS_TEXT[s] || s});
+const dirEl = (d) => h("span", {class: `dir ${d}`, text: d === "UNKNOWN" ? "?" : d, title: d});
+const typeName = (t) => (t || "unknown").replace("_", "-");
+const pct = (x) => x == null ? "—" : `${Math.round(x * 100)}%`;
 function when(ts){
   const d = new Date(ts * 1000), now = new Date();
-  const t = d.toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", second:"2-digit"});
-  return d.toDateString() === now.toDateString() ? t : `${d.toLocaleDateString([], {day:"numeric", month:"short"})}, ${t}`;
+  const t = d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+  return d.toDateString() === now.toDateString() ? t : `${d.toLocaleDateString([], {day: "numeric", month: "short"})} ${t}`;
 }
-function ago(ts){
-  const s = Math.max(0, Math.round(Date.now()/1000 - ts));
-  if (s < 10) return "just now";
-  if (s < 60) return `${s} seconds ago`;
-  if (s < 3600) return `${Math.floor(s/60)} min ago`;
-  return `${Math.floor(s/3600)} h ago`;
+const img = (e, kind) => `/api/events/${encodeURIComponent(e.id)}/image/${kind}`;
+function setConn(state, text){ $("#conn").dataset.state = state; $("#connText").textContent = text; }
+
+/* ---------- auth ---------- */
+function showLogin(){
+  me = null; $("#tabs").hidden = true; $("#logout").hidden = true; $("#who").textContent = "";
+  $$("main > section").forEach((s) => s.hidden = true); $("#loginView").hidden = false;
+  if (es){ es.close(); es = null; } clearInterval(statusTimer); $("#video").removeAttribute("src");
+  api("/api/health").then((hl) => { if (!hl.users_configured) $("#loginHint").textContent = "No accounts exist yet. On the gate PC run: python -m vision_ai user add admin --role admin"; }).catch(() => {});
+  setTimeout(() => $("#lu").focus(), 50);
+}
+$("#loginForm").onsubmit = async (ev) => {
+  ev.preventDefault(); $("#loginErr").textContent = "";
+  try { await api("/api/login", {method: "POST", body: {username: $("#lu").value.trim(), password: $("#lp").value}}); $("#lp").value = ""; start(); }
+  catch (e){ $("#loginErr").textContent = e.message; }
+};
+$("#logout").onclick = async () => { await api("/api/logout", {method: "POST"}).catch(() => {}); showLogin(); };
+
+async function start(){
+  try { me = await api("/api/me"); } catch { return; }
+  $("#loginView").hidden = true; $("#tabs").hidden = false; $("#logout").hidden = false;
+  $("#who").textContent = `${me.username} · ${me.role}`;
+  $$("#tabs .tab").forEach((t) => t.hidden = t.dataset.role ? !can(t.dataset.role) : false);
+  $("#fType").replaceChildren(h("option", {value: ""}, "All"), ...TYPES.map((t) => h("option", {value: t}, typeName(t))));
+  await loadCameras();
+  showTab(tryLS(() => sessionStorage.getItem("vai-tab")) || "live");
+  listen(); pollStatus(); clearInterval(statusTimer); statusTimer = setInterval(pollStatus, 2000);
+  refreshReviewCount();
 }
 
-function rowEl(e, isNew){
-  const li = document.createElement("li");
-  li.className = "row" + (isNew ? " new" : "");
-  const th = document.createElement(e.image ? "a" : "span");
-  th.className = "thumb";
-  if (e.image){
-    th.href = `/snapshots/${encodeURIComponent(e.image)}`; th.target = "_blank"; th.rel = "noopener";
-    th.setAttribute("aria-label", `Open photo of ${fmtPlate(e.plate)}`);
-    const im = document.createElement("img"); im.alt = ""; im.loading = "lazy"; im.src = th.href; th.append(im);
-  }
-  const info = document.createElement("div"); info.className = "info";
-  const t = document.createElement("span"); t.className = "t"; t.textContent = when(e.ts);
-  info.append(plateEl(e.plate, e.valid, "s"), t);
-  const conf = document.createElement("div"); conf.className = "conf";
-  conf.textContent = `${Math.round(e.confidence*100)}%`;
-  const sm = document.createElement("small"); sm.textContent = e.valid ? "format OK" : "check"; conf.append(sm);
-  li.append(th, info, conf);
-  return li;
+/* ---------- tabs ---------- */
+function showTab(name){
+  const tab = $(`#tabs .tab[data-tab="${name}"]`);
+  if (!tab || tab.hidden) name = "live";
+  $$("#tabs .tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.tab === name)));
+  $$("main > section").forEach((s) => s.hidden = s.id !== `view-${name}`);
+  tryLS(() => sessionStorage.setItem("vai-tab", name));
+  ({live: loadLive, history: loadHistory, analytics: loadAnalytics, review: loadReview, settings: () => showSettings("cameras")})[name]?.();
 }
-function renderList(){
-  const ul = $("#list"); ul.replaceChildren();
-  if (!entries.length){
-    const li = document.createElement("li"); li.className = "empty";
-    li.innerHTML = "<strong></strong><span></span>";
-    const q = $("#q").value.trim();
-    li.querySelector("strong").textContent = q ? "No matching plates" : "No entries yet";
-    li.querySelector("span").textContent = q ? "Try fewer characters, like the state and district." : "Vehicles appear here as soon as a plate is read clearly.";
-    ul.append(li);
-  } else entries.forEach((e) => ul.append(rowEl(e, false)));
-  $("#logCount").textContent = entries.length ? `${entries.length} shown` : "";
-}
-function showLock(e, animate){
-  const box = $("#lock"); box.replaceChildren();
-  const meta = document.createElement("div"); meta.className = "meta";
-  const state = document.createElement("span"); state.className = "state"; state.append(badge(e.valid));
-  const w = document.createElement("span"); w.className = "when"; w.textContent = `${when(e.ts)} · ${ago(e.ts)} · ${Math.round(e.confidence*100)}% sure`;
-  meta.append(state, w);
-  box.append(plateEl(e.plate, e.valid, "l"), meta);
-  box.dataset.ts = e.ts;
-  if (animate){ box.classList.remove("stamp"); void box.offsetWidth; box.classList.add("stamp"); }
-}
+$$("#tabs .tab").forEach((t) => t.onclick = () => showTab(t.dataset.tab));
 
-async function j(url, opts){
-  const r = await fetch(url, opts);
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
-  return r.json();
+/* ---------- live ---------- */
+async function loadCameras(){
+  cameras = await api("/api/cameras").catch(() => []);
+  if (!activeCam || !cameras.some((c) => c.id === activeCam)) activeCam = cameras.find((c) => c.enabled)?.id || null;
+  $("#fCam").replaceChildren(h("option", {value: ""}, "All"), ...cameras.map((c) => h("option", {value: c.id}, c.name)));
+  $("#camTabs").replaceChildren(...(cameras.length > 1 ? cameras.filter((c) => c.enabled).map((c) =>
+    h("button", {class: "btn", type: "button", "aria-pressed": String(c.id === activeCam), onclick: () => { activeCam = c.id; loadCameras(); setVideo(); }}, c.name)) : []));
+  const cam = cameras.find((c) => c.id === activeCam);
+  $("#camMode").textContent = cam ? {in: "Entry lane camera: every vehicle is IN", out: "Exit lane camera: every vehicle is OUT", line: "Virtual line: direction from crossing"}[cam.mode] : "";
+  setVideo();
 }
-async function loadEntries(){
-  const q = $("#q").value.trim();
-  entries = await j(`/api/entries?limit=200&q=${encodeURIComponent(q)}`);
-  renderList();
-  if (!q && entries[0]){ lastId = Math.max(lastId, entries[0].id); showLock(entries[0], false); }
+let videoFor = null;
+function setVideo(){
+  const v = $("#video");
+  if (!activeCam){ v.removeAttribute("src"); videoFor = null; return; }
+  if (videoFor !== activeCam){ v.src = `/video/${encodeURIComponent(activeCam)}?t=${Date.now()}`; videoFor = activeCam; }
 }
-async function loadStats(){
-  const s = await j("/api/stats");
-  $("#sTotal").textContent = s.total;
-  $("#sUnique").textContent = s.unique;
-  $("#sConf").textContent = s.total ? `${Math.round(s.avg_confidence*100)}%` : "—";
-  $("#sUnv").textContent = s.unverified;
-  drawHours(s.hourly);
+$("#video").addEventListener("error", () => { videoFor = null; });
+async function loadLive(){
+  const r = await api("/api/events?limit=15").catch(() => ({items: []}));
+  latest = r.items; renderLatest(); loadLiveKpis();
 }
-function drawHours(h){
-  const svg = $("#hours"), max = Math.max(1, ...h), now = new Date().getHours();
-  const peakHr = h.indexOf(Math.max(...h)), W = 480, bw = W/24;
-  let out = "";
-  h.forEach((v, i) => {
-    const bh = v ? Math.max(3, (v/max)*66) : 1.5, cls = i === now ? "bar now" : (v === max && v > 0 ? "bar peak" : "bar");
-    out += `<rect class="${cls}" x="${i*bw+2}" y="${72-bh}" width="${bw-4}" height="${bh}" rx="2"><title>${i}:00 · ${v} entries</title></rect>`;
-  });
-  [0,6,12,18,23].forEach((i) => { out += `<text x="${i===0?2:i===23?W-2:i*bw+bw/2}" y="88" text-anchor="${i===0?'start':i===23?'end':'middle'}">${i}:00</text>`; });
-  svg.innerHTML = out;
-  const total = h.reduce((a,b)=>a+b,0);
-  $("#peak").textContent = total ? `Busiest: ${peakHr}:00 (${h[peakHr]})` : "";
-  svg.setAttribute("aria-label", total ? `Entries by hour today. Busiest hour ${peakHr}:00 with ${h[peakHr]} entries.` : "No entries today yet.");
+function eventCard(e, isNew){
+  const th = h("span", {class: "thumb"});
+  if (e.has_plate_image || e.has_vehicle_image) th.append(h("img", {alt: "", loading: "lazy", src: img(e, e.has_plate_image ? "plate" : "vehicle")}));
+  return h("li", {class: `card${isNew ? " new" : ""}`, tabindex: "0", onclick: () => openDetail(e.id), onkeydown: (k) => { if (k.key === "Enter") openDetail(e.id); }},
+    th, h("div", {class: "meta"},
+      h("div", {class: "line1"}, dirEl(e.direction), plateEl(e, "s")),
+      h("div", {class: "line1"}, badge(e.status), h("span", {class: "muted", text: `${typeName(e.vehicle_type)} · ${when(e.ts)} · OCR ${pct(e.ocr_confidence)}`}))));
 }
-
-function setConn(state, text){ const c = $("#conn"); c.dataset.state = state; $("#connText").textContent = text; }
-async function poll(){
-  try{
-    const s = await j("/api/status");
-    const c = s.camera, ok = !!(c && c.connected);
-    $("#feed").dataset.state = ok ? "live" : "down";
-    if (c){
-      $("#hSource").textContent = c.source;
-      $("#hRes").textContent = c.width ? `${c.width}×${c.height}` : "—";
-      $("#hFps").textContent = ok ? `${c.fps} fps` : "offline";
-      if (!ok){
-        $("#offTitle").textContent = "Cannot reach the camera";
-        $("#offBody").textContent = c.error || "Trying again…";
-      }
-    }
-    $("#hDet").textContent = s.engine.detect_fps ? `${s.engine.detect_fps} per s · ${Math.round(s.engine.infer_ms)} ms` : "—";
-    $("#hReads").textContent = s.engine.reads;
-    setConn(ok ? "live" : "down", ok ? "Camera live" : "Camera offline");
-    if (ok && !live){ live = true; $("#video").src = "/video?t=" + Date.now(); }
-    if (!ok) live = false;
-    window.__settings = s.settings;
-  } catch { setConn("down", "Server not reachable"); $("#feed").dataset.state = "down"; live = false; }
-  const box = $("#lock"); if (box.dataset.ts) $("#lock .when") && ($("#lock .when").textContent = `${when(+box.dataset.ts)} · ${ago(+box.dataset.ts)}`);
+function renderLatest(newId){
+  const ul = $("#latest");
+  ul.replaceChildren(...(latest.length ? latest.map((e) => eventCard(e, e.id === newId)) :
+    [h("li", {class: "empty"}, h("strong", {text: "No vehicles yet"}), "Vehicles appear here when they pass the gate.")]));
 }
-$("#video").addEventListener("error", () => { live = false; });
-
+async function loadLiveKpis(){
+  const a = await api("/api/analytics?days=1").catch(() => null);
+  if (!a) return;
+  $("#liveKpis").replaceChildren(kpi(a.entries_today, "Entries today"), kpi(a.exits_today, "Exits today"),
+    kpi(a.on_campus_estimate.count, "On campus (approx.)", true), kpi(a.unverified_today, "Need review"));
+}
+const kpi = (v, label, approx) => h("div", {class: `kpi${approx ? " approx" : ""}`}, h("b", {text: v}), h("span", {text: label}));
+function hud(cam){
+  const p = cam.pipeline || {}, st = p.stages_ms || {};
+  const ms = (k) => st[k]?.p50 != null ? `${Math.round(st[k].p50)} ms` : "—";
+  const items = [["Source", cam.address], ["Resolution", cam.width ? `${cam.width}×${cam.height}` : "—"],
+    ["Camera", cam.connected ? `${cam.camera_fps} fps` : "offline"], ["AI", `${cam.processing_fps} fps`],
+    ["Vehicle det.", ms("vehicle_detection")], ["Plate det.", ms("plate_detection")], ["OCR", ms("ocr")],
+    ["Frame total", ms("frame_total")], ["Tracks", p.active_tracks ?? 0], ["Reconnects", cam.reconnects]];
+  $("#hud").replaceChildren(...items.map(([k, v]) => h("span", {}, `${k} `, h("b", {text: v}))));
+}
+async function pollStatus(){
+  try {
+    const s = await api("/api/status");
+    const cam = s.cameras.find((c) => c.id === activeCam);
+    const modelsOk = s.models.loaded;
+    if (cam){
+      $("#feed").dataset.state = cam.connected ? "live" : "down";
+      if (!cam.connected){ $("#offTitle").textContent = "Cannot reach the camera"; $("#offBody").textContent = cam.camera_error || "Trying again…"; }
+      hud(cam);
+      if (cam.connected && !videoFor) setVideo();
+    } else { $("#feed").dataset.state = "down"; $("#hud").replaceChildren(); }
+    const err = !modelsOk ? (s.models.error || "Loading AI models…") : cam?.error;
+    if (!cam) setConn("down", cameras.length ? "Camera stopped" : "No camera");
+    else if (!cam.connected) setConn("down", "Camera offline");
+    else if (err) setConn("down", err.length > 40 ? "AI not ready" : err);
+    else setConn("live", "Camera live · AI running");
+    $("#conn").title = err || "";
+  } catch { setConn("down", "Server not reachable"); }
+}
 function listen(){
-  const es = new EventSource("/events");
+  if (es) es.close();
+  es = new EventSource("/events");
   es.onmessage = (m) => {
     const ev = JSON.parse(m.data);
-    if (ev.type === "lock"){
-      const e = ev.entry;
-      lastId = Math.max(lastId, e.id);
-      showLock(e, true);
-      const f = $("#feed"); f.classList.remove("flash"); void f.offsetWidth; f.classList.add("flash");
-      $("#announce").textContent = `Plate ${fmtPlate(e.plate)} logged.`;
-      if (!$("#q").value.trim()){
-        entries.unshift(e);
-        const ul = $("#list"); ul.querySelector(".empty")?.remove(); ul.prepend(rowEl(e, true));
-        $("#logCount").textContent = `${entries.length} shown`;
-      }
-      loadStats();
-    } else if (ev.type === "source"){ live = false; }
+    if (ev.type === "event"){
+      latest = [ev.event, ...latest.filter((e) => e.id !== ev.event.id)].slice(0, 15);
+      renderLatest(ev.event.id); loadLiveKpis(); refreshReviewCount();
+      $("#announce").textContent = `${ev.event.direction} ${fmtPlate(ev.event.plate || ev.event.plate_candidate) || "vehicle without readable plate"}`;
+    } else if (ev.type === "event_updated"){
+      latest = latest.map((e) => e.id === ev.event.id ? ev.event : e); renderLatest(); refreshReviewCount();
+    } else if (ev.type === "cameras"){ loadCameras(); }
   };
 }
-
-/* camera dialog */
-const dlg = $("#dlg");
-function pickPreset(p){
-  preset = p;
-  document.querySelectorAll(".preset").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.p === p)));
-  const c = PRESETS[p]; $("#src").placeholder = c.ph; $("#srcHint").textContent = c.hint;
-  if (c.v) $("#src").value = c.v; else if (["demo","0"].includes($("#src").value)) $("#src").value = "";
-  $("#testResult").textContent = ""; $("#testResult").className = "result";
+async function refreshReviewCount(){
+  if (!can("operator")) return;
+  const r = await api("/api/review?limit=1").catch(() => null);
+  const c = $("#reviewCount"); if (!r) return;
+  c.hidden = !r.total; c.textContent = r.total;
 }
-document.querySelectorAll(".preset").forEach((b) => b.onclick = () => pickPreset(b.dataset.p));
-function openDialog(){
-  const s = window.__settings || {};
-  $("#minReads").value = s.min_reads ?? 3; $("#cooldown").value = s.cooldown_s ?? 60;
-  $("#minConf").value = Math.round((s.min_confidence ?? .6)*100); $("#reqValid").checked = !!s.require_valid;
-  pickPreset(preset); dlg.showModal(); $("#src").focus();
+
+/* ---------- detail ---------- */
+async function openDetail(id){
+  const e = await api(`/api/events/${encodeURIComponent(id)}`);
+  const body = $("#detailBody");
+  const pic = (kind, label) => (e[`has_${kind}_image`] ? h("a", {href: img(e, kind), target: "_blank", rel: "noopener", "aria-label": `Open ${label}`}, h("img", {src: img(e, kind), alt: label})) : h("div", {class: "empty", text: `No ${label}`}));
+  const kv = [["Time", new Date(e.ts * 1000).toLocaleString()], ["Direction", `${e.direction} (${e.direction_reason || "—"})`],
+    ["Vehicle", `${typeName(e.vehicle_type)} (${pct(e.vehicle_confidence)})`], ["Trusted plate", e.plate || "— (not confirmed)"],
+    ["Best candidate", e.plate_candidate || "—"], ["Raw OCR", e.plate_raw || "—"], ["Status", `${STATUS_TEXT[e.status]}: ${e.status_reason}`],
+    ["OCR confidence", `${pct(e.ocr_confidence)} (weakest character ${pct(e.min_char_confidence)})`],
+    ["Per character", (e.char_confidences || []).map((c) => Math.round(c * 100)).join(" · ") || "—"],
+    ["Plate detector", pct(e.det_confidence)], ["Readings", `${e.reads} (agreement ${pct(e.agreement)})`],
+    ["Camera / track", `${e.camera_id} / #${e.track_id}`], ["Merged tracks", e.merged_tracks], ["Model", e.model_version],
+    ["Reviewed", e.reviewed_by ? `${e.reviewed_by}, ${new Date(e.reviewed_at * 1000).toLocaleString()}` : "—"]];
+  body.replaceChildren(
+    h("div", {class: "actions", style: "justify-content:space-between"}, h("h2", {id: "dTitle"}, plateEl(e, "m"), " ", dirEl(e.direction), " ", badge(e.status)),
+      h("button", {class: "btn", type: "button", onclick: () => $("#detail").close()}, "Close")),
+    h("div", {class: "evidence"}, pic("frame", "full frame"), h("div", {class: "side"}, pic("vehicle", "vehicle photo"), pic("plate", "plate crop"))),
+    h("dl", {class: "kv"}, kv.flatMap(([k, v]) => [h("dt", {text: k}), h("dd", {text: v})])),
+    (e.candidates || []).length ? h("div", {}, h("div", {class: "muted", text: "OCR candidates"}), h("div", {class: "chips"}, e.candidates.map((c) => h("span", {class: "chip", text: `${c.plate} · ${c.reads} reads · ${Math.round(c.weight * 100)}%`})))) : null,
+    (e.reviews || []).length ? h("div", {}, h("div", {class: "muted", text: "Review history"}), ...e.reviews.map((r) => h("div", {class: "muted", text: `${new Date(r.ts * 1000).toLocaleString()} · ${r.username} · ${r.action}: ${r.old_plate || "—"} → ${r.new_plate || "—"}${r.note ? ` (${r.note})` : ""}`}))) : null,
+    h("div", {class: "actions"},
+      (e.plate || e.plate_candidate) ? h("button", {class: "btn", type: "button", onclick: () => plateHistory(e.plate || e.plate_candidate)}, "All visits of this plate") : null,
+      can("operator") && ["pending", "rejected"].includes(e.status) ? h("button", {class: "btn primary", type: "button", onclick: () => { $("#detail").close(); showTab("review"); }}, "Review") : null,
+      can("admin") ? h("button", {class: "btn danger", type: "button", onclick: async () => {
+        if (!confirm("Delete this event and its images permanently? This cannot be undone.")) return;
+        await api(`/api/events/${encodeURIComponent(e.id)}`, {method: "DELETE"}); $("#detail").close(); toast("Event deleted"); loadLive(); }}, "Delete event") : null));
+  if (!$("#detail").open) $("#detail").showModal();
 }
-$("#openCam").onclick = openDialog; $("#offBtn").onclick = openDialog;
-$("#testBtn").onclick = async () => {
-  const v = $("#src").value.trim(), r = $("#testResult"), b = $("#testBtn");
-  if (!v){ r.className = "result bad"; r.textContent = "Enter the camera address first."; return; }
-  b.disabled = true; r.className = "result"; r.textContent = "Testing… this can take up to 10 seconds.";
-  try{
-    const res = await j("/api/source/test", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({source:v})});
-    r.className = "result " + (res.ok ? "ok" : "bad");
-    r.textContent = res.ok ? `Connected · ${res.width}×${res.height} · ${res.fps} fps` : res.error;
-  } catch (e){ r.className = "result bad"; r.textContent = e.message; }
-  b.disabled = false;
-};
-$("#useBtn").onclick = async () => {
-  const v = $("#src").value.trim(), r = $("#testResult");
-  if (!v){ r.className = "result bad"; r.textContent = "Enter the camera address first."; return; }
-  try{
-    await j("/api/source", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({source:v})});
-    live = false; dlg.close(); poll();
-  } catch (e){ r.className = "result bad"; r.textContent = e.message; }
-};
-$("#saveSettings").onclick = async () => {
-  await j("/api/settings", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({
-    min_reads:+$("#minReads").value, cooldown_s:+$("#cooldown").value,
-    min_confidence:+$("#minConf").value/100, require_valid:$("#reqValid").checked})});
-  $("#testResult").className = "result ok"; $("#testResult").textContent = "Settings saved."; poll();
-};
+async function plateHistory(plate){
+  $("#detail").close(); $("#histForm").reset(); $("#fPlate").value = plate; showTab("history");
+}
 
-let qt; $("#q").addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(loadEntries, 200); });
+/* ---------- history ---------- */
+function histParams(){
+  const p = new URLSearchParams();
+  const add = (k, v) => { if (v) p.set(k, v); };
+  add("plate", $("#fPlate").value.trim());
+  if ($("#fFrom").value) p.set("start", new Date($("#fFrom").value).getTime() / 1000);
+  if ($("#fTo").value) p.set("end", new Date($("#fTo").value).getTime() / 1000);
+  add("direction", $("#fDir").value); add("vehicle_type", $("#fType").value); add("status", $("#fStatus").value); add("camera_id", $("#fCam").value);
+  return p;
+}
+async function loadHistory(){
+  const p = histParams(); $("#csv").href = `/api/events.csv?${p}`;
+  p.set("limit", 50); p.set("offset", page * 50);
+  const r = await api(`/api/events?${p}`).catch((e) => { toast(e.message); return {items: [], total: 0}; });
+  const tb = $("#histBody");
+  tb.replaceChildren(...(r.items.length ? r.items.map((e) => h("tr", {tabindex: "0", onclick: () => openDetail(e.id), onkeydown: (k) => { if (k.key === "Enter") openDetail(e.id); }},
+    h("td", {class: "num", text: when(e.ts)}), h("td", {}, dirEl(e.direction)), h("td", {}, plateEl(e, "s")),
+    h("td", {text: typeName(e.vehicle_type)}), h("td", {}, badge(e.status)), h("td", {class: "num", text: pct(e.ocr_confidence)}),
+    h("td", {text: e.camera_id}), h("td", {text: [e.has_frame_image && "frame", e.has_plate_image && "plate"].filter(Boolean).join(", ") || "—"})))
+    : [h("tr", {}, h("td", {colspan: 8, class: "empty"}, h("strong", {text: "No matching events"}), "Try a wider date range or fewer characters."))]));
+  $("#histCount").textContent = `${r.total} event${r.total === 1 ? "" : "s"}`;
+  $("#pageInfo").textContent = r.total ? `${page * 50 + 1}–${Math.min(r.total, page * 50 + 50)} of ${r.total}` : "";
+  $("#prev").disabled = page === 0; $("#next").disabled = (page + 1) * 50 >= r.total;
+}
+$("#histForm").onsubmit = (e) => { e.preventDefault(); page = 0; loadHistory(); };
+$("#histForm").onreset = () => setTimeout(() => { page = 0; loadHistory(); });
+$("#prev").onclick = () => { page = Math.max(0, page - 1); loadHistory(); };
+$("#next").onclick = () => { page++; loadHistory(); };
 
-loadEntries().catch(() => {}); loadStats().catch(() => {}); poll(); listen();
-setInterval(poll, 2000); setInterval(() => loadStats().catch(() => {}), 30000);
+/* ---------- analytics ---------- */
+function stackedBars(svg, labels, series, colors){
+  const W = 480, H = 130, n = labels.length, bw = W / n;
+  const totals = labels.map((_, i) => series.reduce((s, ser) => s + ser[i], 0));
+  const max = Math.max(1, ...totals);
+  let out = "";
+  labels.forEach((lab, i) => {
+    let y = H - 16;
+    series.forEach((ser, si) => {
+      const bh = ser[i] / max * (H - 26);
+      if (bh > 0){ y -= bh; out += `<rect x="${i * bw + 2}" y="${y}" width="${bw - 4}" height="${bh}" rx="2" fill="${colors[si]}"><title>${lab}: ${ser[i]}</title></rect>`; }
+    });
+    if (n <= 8 || i % 3 === 0) out += `<text x="${i * bw + bw / 2}" y="${H}" text-anchor="middle">${lab}</text>`;
+  });
+  svg.innerHTML = out; // only numbers and fixed labels are interpolated
+  svg.setAttribute("aria-label", labels.map((l, i) => `${l}: ${totals[i]}`).join(", "));
+}
+function hbars(el, entries){
+  const max = Math.max(1, ...entries.map(([, v]) => v));
+  el.replaceChildren(...(entries.length ? entries.map(([k, v]) => h("div", {class: "hbar"}, h("span", {text: k}),
+    h("span", {class: "track"}, h("span", {class: "fill", style: `width:${v / max * 100}%`})), h("span", {class: "num", text: v})))
+    : [h("p", {class: "hint", text: "Nothing yet today."})]));
+}
+async function loadAnalytics(){
+  const a = await api("/api/analytics?days=7");
+  const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  $("#anKpis").replaceChildren(kpi(a.entries_today, "Entries today"), kpi(a.exits_today, "Exits today"), kpi(a.unknown_today, "Direction unknown"),
+    kpi(a.unique_today, "Unique vehicles (trusted plates)"), kpi(a.on_campus_estimate.count, "On campus now (approx.)", true), kpi(a.unverified_today, "Unverified detections"));
+  const hrs = [...Array(24).keys()].map((i) => `${i}h`);
+  stackedBars($("#hourly"), hrs, [a.hourly.IN, a.hourly.OUT, a.hourly.UNKNOWN], [css("--in"), css("--out"), css("--unk")]);
+  stackedBars($("#daily"), a.daily.map((d) => d.date.slice(5)), [a.daily.map((d) => d.IN), a.daily.map((d) => d.OUT), a.daily.map((d) => d.UNKNOWN)], [css("--in"), css("--out"), css("--unk")]);
+  hbars($("#types"), Object.entries(a.vehicle_types).map(([k, v]) => [typeName(k), v]));
+  hbars($("#outcomes"), Object.entries(a.statuses).map(([k, v]) => [STATUS_TEXT[k] || k, v]));
+  $("#frequent").replaceChildren(...(a.frequent.length ? a.frequent.map((f) => h("div", {class: "hbar", style: "grid-template-columns:1fr auto auto"},
+    h("button", {class: "btn", type: "button", style: "justify-self:start", onclick: () => plateHistory(f.plate)}, fmtPlate(f.plate)), h("span", {class: "muted", text: `last ${when(f.last)}`}), h("b", {class: "num", text: `${f.n}×`})))
+    : [h("p", {class: "hint", text: "No trusted plates yet."})]));
+  $("#onCampus").replaceChildren(...(a.on_campus_estimate.plates.length ? a.on_campus_estimate.plates.map((p) => h("span", {class: "chip", text: fmtPlate(p)})) : [h("span", {class: "hint", text: "None."})]));
+}
+
+/* ---------- review ---------- */
+async function loadReview(){
+  const status = $("#rvStatus").value;
+  const r = await api(`/api/review?status=${status}&limit=30`);
+  $("#rvCount").textContent = `${r.total} waiting`;
+  const list = $("#rvList");
+  list.replaceChildren(...(r.items.length ? r.items.map(reviewItem) : [h("div", {class: "empty"}, h("strong", {text: "All caught up"}), "Nothing to review.")]));
+}
+$("#rvStatus").onchange = loadReview;
+function reviewItem(e){
+  const plateIn = h("input", {type: "text", value: e.plate_candidate || "", "aria-label": "Plate number", autocomplete: "off", style: "font:700 22px var(--display);letter-spacing:.06em;text-transform:uppercase"});
+  const dirSel = h("select", {"aria-label": "Direction"}, ["IN", "OUT", "UNKNOWN"].map((d) => h("option", {value: d, selected: d === e.direction}, d)));
+  const typeSel = h("select", {"aria-label": "Vehicle type"}, TYPES.map((t) => h("option", {value: t, selected: t === e.vehicle_type}, typeName(t))));
+  const note = h("input", {type: "text", placeholder: "Note (optional)", maxlength: "500", "aria-label": "Note"});
+  const msg = h("div", {class: "result", role: "status"});
+  const wrap = h("div", {class: "rv"});
+  async function send(action){
+    const plate = plateIn.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const body = {action, direction: dirSel.value, vehicle_type: typeSel.value, note: note.value};
+    if (action === "correct") body.plate = plate;
+    if (action !== "reject" && !plate){ msg.className = "result bad"; msg.textContent = "Type the plate number, or reject."; return; }
+    try { await api(`/api/events/${encodeURIComponent(e.id)}/review`, {method: "POST", body}); wrap.remove(); toast(`${action === "reject" ? "Rejected" : "Saved"}`); refreshReviewCount(); }
+    catch (err){ msg.className = "result bad"; msg.textContent = err.message; }
+  }
+  const changed = () => plateIn.value.toUpperCase().replace(/[^A-Z0-9]/g, "") !== (e.plate_candidate || "");
+  const confirmBtn = h("button", {class: "btn good", type: "button", onclick: () => send(changed() ? "correct" : "confirm")}, "Confirm");
+  plateIn.addEventListener("input", () => { confirmBtn.textContent = changed() ? "Save correction" : "Confirm"; });
+  plateIn.addEventListener("keydown", (k) => { if (k.key === "Enter") confirmBtn.click(); });
+  wrap.append(
+    h("div", {class: "evidence"}, e.has_frame_image ? h("a", {href: img(e, "frame"), target: "_blank", rel: "noopener"}, h("img", {src: img(e, "frame"), alt: "Full frame", loading: "lazy"})) : h("div", {class: "empty", text: "No frame"}),
+      h("div", {class: "side"}, e.has_plate_image ? h("a", {href: img(e, "plate"), target: "_blank", rel: "noopener"}, h("img", {src: img(e, "plate"), alt: "Plate crop", loading: "lazy"})) : h("div", {class: "empty", text: "No plate crop"}),
+        e.has_vehicle_image ? h("a", {href: img(e, "vehicle"), target: "_blank", rel: "noopener"}, h("img", {src: img(e, "vehicle"), alt: "Vehicle", loading: "lazy"})) : null)),
+    h("div", {class: "form"},
+      h("div", {class: "line1"}, badge(e.status), h("span", {class: "muted", text: `${when(e.ts)} · ${e.camera_id}`})),
+      h("div", {class: "muted", text: `Why: ${e.status_reason}`}),
+      h("div", {class: "muted", text: `Raw OCR: ${e.plate_raw || "—"} · OCR ${pct(e.ocr_confidence)} · weakest character ${pct(e.min_char_confidence)} · ${e.reads} reads`}),
+      (e.candidates || []).length > 1 ? h("div", {class: "chips"}, e.candidates.map((c) => h("button", {class: "chip", type: "button", onclick: () => { plateIn.value = c.plate; plateIn.dispatchEvent(new Event("input")); }}, `${c.plate} (${c.reads})`))) : null,
+      h("div", {class: "field"}, h("span", {class: "lab", text: "Plate number"}), plateIn),
+      h("div", {class: "grid2"}, h("div", {class: "field"}, h("span", {class: "lab", text: "Direction"}), dirSel), h("div", {class: "field"}, h("span", {class: "lab", text: "Vehicle"}), typeSel)),
+      note, msg,
+      h("div", {class: "actions"}, h("button", {class: "btn danger", type: "button", onclick: () => send("reject")}, "Reject"), confirmBtn)));
+  return wrap;
+}
+
+/* ---------- settings ---------- */
+$$("#setNav .btn").forEach((b) => b.onclick = () => showSettings(b.dataset.set));
+async function showSettings(which){
+  $$("#setNav .btn").forEach((b) => b.classList.toggle("primary", b.dataset.set === which));
+  const body = $("#setBody"); body.replaceChildren(h("p", {class: "hint", text: "Loading…"}));
+  try { await ({cameras: setCameras, recognition: setRecognition, storage: setStorage, users: setUsers, system: setSystem, audit: setAudit})[which](body); }
+  catch (e){ body.replaceChildren(h("p", {class: "result bad", text: e.message})); }
+}
+const LABELS = {
+  vehicle_model: "Vehicle model", vehicle_conf: "Vehicle confidence threshold", vehicle_iou: "Vehicle NMS IoU", vehicle_classes: "Vehicle classes (comma separated)",
+  plate_model: "Plate model", plate_conf: "Plate confidence threshold", provider: "Inference device", motion_gate: "Skip inference when nothing moves",
+  motion_threshold: "Motion threshold", plate_only_tracks: "Track plates seen without a vehicle box", ocr_model: "OCR model",
+  min_plate_width_px: "Minimum plate width (px)", min_sharpness: "Minimum sharpness (0 = off)", low_light_enhance: "Enhance dark plates",
+  low_light_brightness: "Dark below brightness", two_row_split: "Also read as two-row plate", two_row_max_aspect: "Two-row if width/height ≤", two_row_extend: "Look below the plate for a second row",
+  indian_repair: "Repair look-alike characters (O/0, I/1…)", max_reads_per_track: "Max OCR reads per vehicle", settle_reads: "Stop after N agreeing reads",
+  accept_conf: "Auto-accept confidence", min_char_conf: "Weakest character at least", min_agreement: "Reading agreement at least",
+  min_reads: "Matching reads needed", reject_conf: "Reject below confidence", require_valid_format: "Auto-accept only Indian formats",
+  max_edit_distance: "Treat reads this close as one plate", high_thresh: "Track: strong detection", low_thresh: "Track: weak detection",
+  match_iou: "Track: match IoU", min_hits: "Track: frames to confirm", max_lost_s: "Track: end after lost (s)", max_track_age_s: "Track: max age (s)",
+  min_track_s: "Track: minimum duration (s)", dedup_window_s: "Merge duplicates within (s)", record_uncrossed: "Line mode: also log vehicles that did not cross",
+  max_fps: "Max processed frames per second", retention_days_images: "Keep images (days)", retention_days_events: "Keep events (days)",
+  max_storage_gb: "Max evidence storage (GB)", jpeg_quality: "JPEG quality", session_hours: "Sign-in lasts (hours)",
+  allowed_camera_hosts: "Allowed camera hostnames (comma separated)",
+};
+const CHOICES = {vehicle_model: ["yolox-nano", "yolox-tiny"], plate_model: ["yolo-v9-t-384-plate"], ocr_model: ["cct-xs-v2-global", "cct-s-v2-global"], provider: ["auto", "cpu", "cuda", "directml", "openvino"]};
+function settingsForm(sections, all, title){
+  const inputs = {};
+  const panels = sections.map((sec) => {
+    const fields = Object.entries(all[sec]).map(([k, v]) => {
+      const id = `s-${sec}-${k}`; let inp;
+      if (typeof v === "boolean") return h("label", {class: "check"}, inp = inputs[`${sec}.${k}`] = h("input", {type: "checkbox", id, checked: v}), LABELS[k] || k);
+      if (CHOICES[k]) inp = h("select", {id}, CHOICES[k].map((c) => h("option", {value: c, selected: c === v}, c)));
+      else if (Array.isArray(v)) inp = h("input", {type: "text", id, value: v.join(", ")});
+      else if (typeof v === "number") inp = h("input", {type: "number", id, value: v, step: Number.isInteger(v) && !/conf|thresh|iou|agreement|motion|aspect|_s$|gb|sharp|brightness/.test(k) ? "1" : "any"});
+      else inp = h("input", {type: "text", id, value: v});
+      inputs[`${sec}.${k}`] = inp;
+      return h("div", {class: "field"}, h("label", {for: id, text: LABELS[k] || k}), inp);
+    });
+    return h("section", {class: "panel"}, h("header", {}, h("h2", {text: sec[0].toUpperCase() + sec.slice(1)})), h("div", {class: "body formgrid"}, fields));
+  });
+  const msg = h("div", {class: "result", role: "status"});
+  const save = h("button", {class: "btn primary", type: "button", onclick: async () => {
+    const patch = {};
+    for (const [key, inp] of Object.entries(inputs)){
+      const [sec, k] = key.split("."); const orig = all[sec][k]; let val;
+      if (typeof orig === "boolean") val = inp.checked;
+      else if (Array.isArray(orig)) val = inp.value.split(",").map((s) => s.trim()).filter(Boolean);
+      else if (typeof orig === "number") val = Number(inp.value);
+      else val = inp.value;
+      (patch[sec] ||= {})[k] = val;
+    }
+    try { await api("/api/settings", {method: "PUT", body: patch}); msg.className = "result ok"; msg.textContent = "Saved. Changes apply immediately (model changes reload the models)."; }
+    catch (e){ msg.className = "result bad"; msg.textContent = e.message; }
+  }}, "Save settings");
+  return h("div", {class: "grid"}, title ? h("p", {class: "hint", text: title}) : null, ...panels, h("div", {class: "actions"}, msg, save));
+}
+async function setRecognition(body){
+  const s = await api("/api/settings");
+  const models = h("section", {class: "panel"}, h("header", {}, h("h2", {text: "Installed models"})), h("div", {class: "tablewrap"}, h("table", {},
+    h("thead", {}, h("tr", {}, ["Model", "Type", "Licence", "Source", "Installed", "Note"].map((x) => h("th", {text: x})))),
+    h("tbody", {}, Object.entries(s.models).map(([n, m]) => h("tr", {style: "cursor:default"}, h("td", {text: n}), h("td", {text: m.kind}), h("td", {text: m.licence}), h("td", {text: m.source}), h("td", {text: m.installed ? "yes" : "no — run: python -m vision_ai models download"}), h("td", {text: m.note || ""})))))));
+  body.replaceChildren(h("div", {class: "grid"}, models, settingsForm(["detection", "ocr", "recognition", "tracking", "events", "processing"], s.settings,
+    "Auto-accept only happens when every recognition threshold is met; everything else goes to the review queue. Lowering thresholds trades review work for wrong plates.")));
+}
+async function setStorage(body){
+  const s = await api("/api/settings");
+  const run = h("button", {class: "btn", type: "button", onclick: async () => { const r = await api("/api/retention/run", {method: "POST"}); toast(`Removed ${r.images} images and ${r.events} events`); }}, "Apply retention now");
+  body.replaceChildren(h("div", {class: "grid"}, settingsForm(["storage", "security"], s.settings,
+    "Images older than the image limit are deleted first; events older than the event limit are deleted with their images. When evidence storage passes its limit, the oldest images go first."),
+    h("div", {class: "actions"}, run)));
+}
+async function setCameras(body){
+  const list = await api("/api/cameras");
+  const rows = list.map((c) => h("tr", {onclick: () => cameraForm(body, c)}, h("td", {text: c.id}), h("td", {text: c.name}), h("td", {text: c.address}),
+    h("td", {text: {in: "Entry lane (IN)", out: "Exit lane (OUT)", line: "Virtual line"}[c.mode]}), h("td", {text: c.enabled ? "on" : "off"})));
+  body.replaceChildren(h("section", {class: "panel"}, h("header", {}, h("h2", {text: "Cameras"}), h("span", {class: "spacer"}),
+    h("button", {class: "btn primary", type: "button", onclick: () => cameraForm(body, null)}, "Add camera")),
+    h("p", {class: "hint", style: "padding:8px 16px 0", text: "Only private-network addresses (192.168.x, 10.x, 172.16–31.x), USB cameras 0–9, videos in data/videos, or hostnames an admin allowed can be used. Passwords are stored on this PC only and never shown again; you can write {env:NAME} to read one from an environment variable."}),
+    h("div", {class: "tablewrap", style: "margin-top:12px"}, h("table", {}, h("thead", {}, h("tr", {}, ["ID", "Name", "Address", "Direction", "Enabled"].map((x) => h("th", {text: x})))),
+      h("tbody", {}, rows.length ? rows : [h("tr", {}, h("td", {colspan: 5, class: "empty", text: "No cameras yet."}))])))));
+}
+const PRESETS = [["Android IP Webcam", "192.168.1.7:8080"], ["DroidCam", "192.168.1.7:4747"], ["CCTV RTSP", "rtsp://user:{env:GATE_CAM_PASSWORD}@192.168.1.20:554/stream1"], ["USB webcam", "0"], ["Demo image", "demo"]];
+function cameraForm(body, cam){
+  const isNew = !cam;
+  cam = cam || {id: "", name: "", mode: "line", enabled: true, line: {x1: .05, y1: .6, x2: .95, y2: .6, in_side: "left", margin: .02}, address: ""};
+  const line = {...cam.line};
+  const id = h("input", {type: "text", value: cam.id, pattern: "[a-z0-9][a-z0-9_-]{0,31}", disabled: !isNew, placeholder: "gate-in"});
+  const name = h("input", {type: "text", value: cam.name, maxlength: "60", placeholder: "Main gate"});
+  const src = h("input", {type: "text", value: "", placeholder: isNew ? "192.168.1.7:8080" : `Leave empty to keep ${cam.address}`, autocomplete: "off", spellcheck: "false"});
+  const mode = h("select", {}, [["line", "Virtual line (one camera, both directions)"], ["in", "Entry lane: every vehicle is IN"], ["out", "Exit lane: every vehicle is OUT"]].map(([v, t]) => h("option", {value: v, selected: v === cam.mode}, t)));
+  const enabled = h("input", {type: "checkbox", checked: cam.enabled});
+  const msg = h("div", {class: "result", role: "status"});
+  const presets = h("div", {class: "chips"}, PRESETS.map(([t, v]) => h("button", {class: "chip", type: "button", onclick: () => { src.value = v; }}, t)));
+  // line editor
+  const box = h("div", {class: "linebox"}), snap = h("img", {alt: "Camera snapshot for drawing the line"}), cv = h("canvas", {width: 1600, height: 900});
+  box.append(snap, cv);
+  const side = h("select", {}, [["left", "Left of the arrow"], ["right", "Right of the arrow"]].map(([v, t]) => h("option", {value: v, selected: v === line.in_side}, t)));
+  side.onchange = () => { line.in_side = side.value; draw(); };
+  let clicks = [];
+  function draw(){
+    const ctx = cv.getContext("2d"); ctx.clearRect(0, 0, cv.width, cv.height);
+    const W = cv.width, H = cv.height, p1 = [line.x1 * W, line.y1 * H], p2 = [line.x2 * W, line.y2 * H];
+    ctx.lineWidth = 6; ctx.strokeStyle = "#ffc400"; ctx.beginPath(); ctx.moveTo(...p1); ctx.lineTo(...p2); ctx.stroke();
+    const mx = (p1[0] + p2[0]) / 2, my = (p1[1] + p2[1]) / 2, dx = p2[0] - p1[0], dy = p2[1] - p1[1], n = Math.hypot(dx, dy) || 1;
+    const s = line.in_side === "left" ? 1 : -1, nx = s * dy / n * 90, ny = -s * dx / n * 90;
+    ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(mx + nx, my + ny); ctx.stroke();
+    ctx.fillStyle = "#ffc400"; ctx.font = "bold 44px sans-serif"; ctx.fillText("IN", mx + nx + 8, my + ny);
+    ctx.beginPath(); ctx.arc(...p1, 10, 0, 7); ctx.fill();
+  }
+  cv.addEventListener("click", (ev) => {
+    const r = cv.getBoundingClientRect(); const x = (ev.clientX - r.left) / r.width, y = (ev.clientY - r.top) / r.height;
+    clicks.push([Math.min(1, Math.max(0, x)), Math.min(1, Math.max(0, y))]);
+    if (clicks.length === 2){ [[line.x1, line.y1], [line.x2, line.y2]] = clicks; clicks = []; }
+    draw();
+  });
+  draw();
+  if (!isNew){ snap.src = `/api/cameras/${encodeURIComponent(cam.id)}/snapshot.jpg?t=${Date.now()}`; snap.onerror = () => snap.removeAttribute("src"); }
+  const lineSection = h("div", {class: "grid"}, h("p", {class: "hint", text: "Click two points on the picture to draw the line (the dot marks the first point). The arrow shows the IN side: a vehicle that ends up on that side has entered."}), box,
+    h("div", {class: "field"}, h("label", {text: "Entering vehicles end up on the"}), side));
+  const toggleLine = () => { lineSection.hidden = mode.value !== "line"; };
+  mode.onchange = toggleLine; toggleLine();
+  const test = h("button", {class: "btn", type: "button", onclick: async () => {
+    msg.className = "result"; msg.textContent = "Testing… up to 10 seconds.";
+    try {
+      const r = src.value.trim() ? await api("/api/cameras/test", {method: "POST", body: {source: src.value.trim()}}) : await api(`/api/cameras/${encodeURIComponent(cam.id)}/test`, {method: "POST"});
+      msg.className = `result ${r.ok ? "ok" : "bad"}`; msg.textContent = r.ok ? `Connected · ${r.width}×${r.height} · ${r.fps} fps` : r.error;
+    } catch (e){ msg.className = "result bad"; msg.textContent = e.message; }
+  }}, "Test connection");
+  const save = h("button", {class: "btn primary", type: "button", onclick: async () => {
+    const payload = {id: (isNew ? id.value : cam.id).trim(), name: name.value.trim() || id.value.trim(), mode: mode.value, enabled: enabled.checked, line};
+    if (src.value.trim()) payload.source = src.value.trim();
+    try { await api("/api/cameras", {method: "POST", body: payload}); toast("Camera saved"); await loadCameras(); setCameras(body); }
+    catch (e){ msg.className = "result bad"; msg.textContent = e.message; }
+  }}, "Save camera");
+  const del = !isNew ? h("button", {class: "btn danger", type: "button", onclick: async () => {
+    if (!confirm(`Remove camera ${cam.id}? Its recorded events are kept.`)) return;
+    await api(`/api/cameras/${encodeURIComponent(cam.id)}`, {method: "DELETE"}); toast("Camera removed"); await loadCameras(); setCameras(body); }}, "Remove") : null;
+  body.replaceChildren(h("section", {class: "panel"}, h("header", {}, h("h2", {text: isNew ? "Add camera" : `Edit ${cam.name}`}), h("span", {class: "spacer"}),
+    h("button", {class: "btn", type: "button", onclick: () => setCameras(body)}, "Back")),
+    h("div", {class: "body grid"},
+      h("div", {class: "formgrid"}, h("div", {class: "field"}, h("label", {text: "ID (lower-case, no spaces)"}), id), h("div", {class: "field"}, h("label", {text: "Name"}), name),
+        h("div", {class: "field"}, h("label", {text: "Direction mode"}), mode), h("label", {class: "check"}, enabled, "Enabled")),
+      h("div", {class: "field"}, h("label", {text: "Camera address"}), src, presets),
+      lineSection, h("div", {class: "actions"}, msg, del, test, save))));
+}
+async function setUsers(body){
+  const users = await api("/api/users");
+  const uname = h("input", {type: "text", placeholder: "username", pattern: "[A-Za-z0-9_.-]{3,32}"});
+  const pw = h("input", {type: "password", placeholder: "at least 10 characters", autocomplete: "new-password"});
+  const role = h("select", {}, ["security", "operator", "admin"].map((r) => h("option", {value: r}, r)));
+  const dis = h("input", {type: "checkbox"});
+  const msg = h("div", {class: "result", role: "status"});
+  const save = h("button", {class: "btn primary", type: "button", onclick: async () => {
+    try { await api("/api/users", {method: "POST", body: {username: uname.value.trim(), password: pw.value || null, role: role.value, disabled: dis.checked}}); toast("User saved"); setUsers(body); }
+    catch (e){ msg.className = "result bad"; msg.textContent = e.message; }
+  }}, "Save user");
+  body.replaceChildren(h("div", {class: "grid two"},
+    h("section", {class: "panel"}, h("header", {}, h("h2", {text: "Accounts"})), h("div", {class: "tablewrap", style: "margin-top:12px"}, h("table", {},
+      h("thead", {}, h("tr", {}, ["User", "Role", "State", "Last sign-in", ""].map((x) => h("th", {text: x})))),
+      h("tbody", {}, users.map((u) => h("tr", {onclick: () => { uname.value = u.username; role.value = u.role; dis.checked = !!u.disabled; pw.value = ""; }},
+        h("td", {text: u.username}), h("td", {text: u.role}), h("td", {text: u.disabled ? "disabled" : "active"}), h("td", {text: u.last_login ? when(u.last_login) : "never"}),
+        h("td", {}, u.username !== me.username ? h("button", {class: "btn danger", type: "button", onclick: async (ev) => { ev.stopPropagation();
+          if (!confirm(`Delete account ${u.username}?`)) return; try { await api(`/api/users/${encodeURIComponent(u.username)}`, {method: "DELETE"}); setUsers(body); } catch (e){ toast(e.message); } }}, "Delete") : null))))))),
+    h("section", {class: "panel"}, h("header", {}, h("h2", {text: "Add or change account"})), h("div", {class: "body grid"},
+      h("p", {class: "hint", text: "Security: view only. Operator: also reviews readings. Admin: everything. Leave the password empty to keep it. Changing a password signs that user out everywhere."}),
+      h("div", {class: "field"}, h("label", {text: "Username"}), uname), h("div", {class: "field"}, h("label", {text: "Password"}), pw),
+      h("div", {class: "field"}, h("label", {text: "Role"}), role), h("label", {class: "check"}, dis, "Disabled"), h("div", {class: "actions"}, msg, save)))));
+}
+async function setSystem(body){
+  const s = await api("/api/status");
+  const gb = (b) => `${(b / 1024 ** 3).toFixed(2)} GB`;
+  const card = (title, rows) => h("section", {class: "panel"}, h("header", {}, h("h2", {text: title})), h("div", {class: "body"}, h("dl", {class: "kv"}, rows.flatMap(([k, v]) => [h("dt", {text: k}), h("dd", {text: v ?? "—"})]))));
+  const sys = s.system;
+  const cams = s.cameras.map((c) => { const st = c.pipeline?.stages_ms || {}; const f = (k) => st[k]?.p50 != null ? `${st[k].p50} / ${st[k].p95} ms` : "—";
+    return card(`Camera ${c.name}`, [["Connected", c.connected ? "yes" : `no (${c.camera_error || ""})`], ["Camera FPS", c.camera_fps], ["AI FPS", c.processing_fps],
+      ["Reconnects", c.reconnects], ["Vehicle detection p50/p95", f("vehicle_detection")], ["Plate detection p50/p95", f("plate_detection")], ["OCR p50/p95", f("ocr")],
+      ["Frame total p50/p95", f("frame_total")], ["Capture → result p50", c.capture_to_result_ms?.p50 != null ? `${c.capture_to_result_ms.p50} ms` : "—"],
+      ["Vehicle gone → event p50", c.pipeline?.event_latency_ms?.p50 != null ? `${c.pipeline.event_latency_ms.p50} ms` : "—"],
+      ["Counters", c.pipeline ? Object.entries(c.pipeline.counters).filter(([k]) => k !== "last_error").map(([k, v]) => `${k}=${v}`).join(", ") : "—"],
+      ["Last error", c.error || c.pipeline?.counters?.last_error || "none"]]); });
+  body.replaceChildren(h("div", {class: "sysgrid"},
+    card("AI models", [["Loaded", s.models.loaded ? "yes" : "no"], ["Version", s.models.version], ["Error", s.models.error || "none"]]),
+    card("Computer", [["CPU", sys.cpu_percent != null ? `${sys.cpu_percent}% of ${sys.cpu_count} cores` : "—"], ["This program CPU", sys.process_cpu_percent != null ? `${sys.process_cpu_percent}%` : "—"],
+      ["RAM", sys.ram_percent != null ? `${sys.ram_percent}% of ${sys.ram_total_gb} GB` : "—"], ["This program RAM", sys.process_rss_mb != null ? `${sys.process_rss_mb} MB` : "—"],
+      ["GPU", sys.gpu ? sys.gpu.map((g) => `${g.name} ${g.util_percent}% · ${g.mem_used_mb}/${g.mem_total_mb} MB`).join("; ") : "none detected (NVIDIA only)"],
+      ["Disk free", `${sys.disk_free_gb} of ${sys.disk_total_gb} GB`], ["Uptime", `${Math.round(s.uptime_s / 60)} min`]]),
+    card("Database", [["File", s.database.path], ["Schema version", s.database.schema_version], ["Journal", s.database.journal_mode], ["Size", gb(s.database.size_bytes)], ["WAL", gb(s.database.wal_bytes)]]),
+    card("Evidence storage", [["Used", gb(s.storage.evidence_bytes)], ["Limit", gb(s.storage.limit_bytes)], ["Retention last ran", s.storage.retention_last_run ? when(s.storage.retention_last_run) : "not yet"]]),
+    ...cams));
+}
+async function setAudit(body){
+  const rows = await api("/api/audit?limit=300");
+  body.replaceChildren(h("section", {class: "panel"}, h("header", {}, h("h2", {text: "Activity log"}), h("span", {class: "sub", text: "Sign-ins, reviews, exports and configuration changes"})),
+    h("div", {class: "tablewrap", style: "margin-top:12px;max-height:70vh"}, h("table", {}, h("thead", {}, h("tr", {}, ["Time", "User", "Action", "Details", "From"].map((x) => h("th", {text: x})))),
+      h("tbody", {}, rows.map((r) => h("tr", {style: "cursor:default"}, h("td", {class: "num", text: when(r.ts)}), h("td", {text: r.username}), h("td", {text: r.action}),
+        h("td", {style: "white-space:normal", text: JSON.stringify(r.detail)}), h("td", {text: r.client }))))))));
+}
+
+start().catch(() => showLogin());
 })();
 </script>
 </body>

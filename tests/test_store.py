@@ -1,3 +1,5 @@
+"""Prototype entry store (kept for the upgrade path)."""
+
 import time
 
 from vision_ai.store import EntryStore
@@ -33,7 +35,9 @@ def test_csv_has_header_and_rows():
     s = EntryStore()
     s.add("TN45AB1234", 0.9, valid=True, camera="Gate 1")
     lines = s.to_csv().strip().splitlines()
-    assert lines[0].startswith("id,time,plate") and "TN45AB1234" in lines[1] and "Gate 1" in lines[1]
+    assert (
+        lines[0].startswith("id,time,plate") and "TN45AB1234" in lines[1] and "Gate 1" in lines[1]
+    )
 
 
 def test_persists_to_disk(tmp_path):

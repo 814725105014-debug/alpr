@@ -59,8 +59,30 @@ def _demo_frame() -> np.ndarray:
     img = cv2.imread(str(here)) if here.exists() else None
     if img is None:
         img = np.full((360, 640, 3), 40, np.uint8)
-        cv2.putText(img, "VISION AI DEMO", (150, 190), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 2)
+        cv2.putText(
+            img, "VISION AI DEMO", (150, 190), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 2
+        )
     return img
+
+
+NETWORK_TIMEOUT_MS = 5000
+
+
+def _open_capture(source: str | int) -> cv2.VideoCapture:
+    """Open a capture. Network streams get explicit open/read timeouts: OpenCV opens captures one
+    at a time, so without them one unreachable camera would block every other camera for ~30 s."""
+    if isinstance(source, str) and "://" in source:
+        return cv2.VideoCapture(
+            source,
+            cv2.CAP_FFMPEG,
+            [
+                cv2.CAP_PROP_OPEN_TIMEOUT_MSEC,
+                NETWORK_TIMEOUT_MS,
+                cv2.CAP_PROP_READ_TIMEOUT_MSEC,
+                NETWORK_TIMEOUT_MS,
+            ],
+        )
+    return cv2.VideoCapture(source)
 
 
 @dataclass
@@ -72,6 +94,8 @@ class SourceStatus:
     height: int
     error: str | None
     frames: int
+    reconnects: int = 0
+    last_frame_ts: float = 0.0
 
 
 class CameraSource:
@@ -81,11 +105,14 @@ class CameraSource:
     worth less than the current one. Reconnects with backoff when the stream drops.
     """
 
-    def __init__(self, source: str | int) -> None:
+    def __init__(self, source: str | int, label: str | None = None) -> None:
         self.raw = source
         self.source = normalize_source(source)
-        self.label = describe_source(self.source)
+        self.label = label or describe_source(self.source)
         self._frame: np.ndarray | None = None
+        self._frame_ts = 0.0
+        self._reconnects = 0
+        self._opened_once = False
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -112,6 +139,12 @@ class CameraSource:
         with self._lock:
             return None if self._frame is None else self._frame.copy()
 
+    def latest_with_meta(self) -> tuple[np.ndarray | None, int, float]:
+        """Newest frame (a copy), its sequence number and its capture time."""
+        with self._lock:
+            frame = None if self._frame is None else self._frame.copy()
+            return frame, self._frames, self._frame_ts
+
     def status(self) -> SourceStatus:
         with self._lock:
             return SourceStatus(
@@ -122,6 +155,8 @@ class CameraSource:
                 height=self._size[1],
                 error=self._error,
                 frames=self._frames,
+                reconnects=self._reconnects,
+                last_frame_ts=self._frame_ts,
             )
 
     # ---- internals -------------------------------------------------------------------------
@@ -129,6 +164,7 @@ class CameraSource:
         with self._lock:
             if frame is not None:
                 self._frame = frame
+                self._frame_ts = time.time()
                 self._frames += 1
                 self._size = (frame.shape[1], frame.shape[0])
             self._connected = connected
@@ -140,14 +176,20 @@ class CameraSource:
             return
         backoff = 1.0
         while not self._stop.is_set():
-            cap = cv2.VideoCapture(self.source)
+            cap = _open_capture(self.source)
             if not cap.isOpened():
                 cap.release()
-                self._set(None, connected=False, error="Cannot open camera. Check address and network.")
+                self._set(
+                    None, connected=False, error="Cannot open camera. Check address and network."
+                )
                 self._stop.wait(backoff)
                 backoff = min(backoff * 2, 10.0)
                 continue
             backoff = 1.0
+            if self._opened_once:
+                with self._lock:
+                    self._reconnects += 1
+            self._opened_once = True
             self._read_loop(cap)
             cap.release()
         self._set(None, connected=False)

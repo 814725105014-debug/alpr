@@ -1,0 +1,91 @@
+"""Small image helpers: plate quality, low-light enhancement, safe crops, JPEG encoding."""
+
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+Box = tuple[int, int, int, int]
+
+
+def clip_box(box: Box | tuple[float, ...], width: int, height: int) -> Box:
+    x1, y1, x2, y2 = (int(round(v)) for v in box[:4])  # noqa: RUF046 (numpy floats)
+    return max(0, x1), max(0, y1), min(width, x2), min(height, y2)
+
+
+def crop(frame: np.ndarray, box: Box, pad_x: float = 0.0, pad_y: float = 0.0) -> np.ndarray | None:
+    """Crop with optional padding (as a share of box size). Returns None for empty crops."""
+    h, w = frame.shape[:2]
+    x1, y1, x2, y2 = box
+    bw, bh = x2 - x1, y2 - y1
+    if bw <= 0 or bh <= 0:
+        return None
+    x1, y1, x2, y2 = clip_box(
+        (x1 - bw * pad_x, y1 - bh * pad_y, x2 + bw * pad_x, y2 + bh * pad_y), w, h
+    )
+    if x2 <= x1 or y2 <= y1:
+        return None
+    return frame[y1:y2, x1:x2]
+
+
+def sharpness(img: np.ndarray) -> float:
+    """Variance of the Laplacian: low values mean blur."""
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
+    return float(cv2.Laplacian(gray, cv2.CV_64F).var())
+
+
+def brightness(img: np.ndarray) -> float:
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
+    return float(gray.mean())
+
+
+def enhance_low_light(img: np.ndarray) -> np.ndarray:
+    """CLAHE on the luminance channel: lifts dark plates without blowing out bright ones."""
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+    l_chan, a_chan, b_chan = cv2.split(lab)
+    l_chan = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(4, 4)).apply(l_chan)
+    return cv2.cvtColor(cv2.merge((l_chan, a_chan, b_chan)), cv2.COLOR_LAB2BGR)
+
+
+def split_rows(img: np.ndarray, overlap: float = 0.08) -> tuple[np.ndarray, np.ndarray]:
+    """Top and bottom halves of a two-row plate, with a little overlap so characters on the
+    boundary are not cut in half."""
+    h = img.shape[0]
+    mid = h // 2
+    extra = int(h * overlap)
+    return img[: min(h, mid + extra)], img[max(0, mid - extra) :]
+
+
+def to_jpeg(img: np.ndarray | None, quality: int = 85) -> bytes | None:
+    if img is None or img.size == 0:
+        return None
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, int(quality)])
+    return buf.tobytes() if ok else None
+
+
+def downscale(img: np.ndarray, max_width: int) -> np.ndarray:
+    h, w = img.shape[:2]
+    if w <= max_width:
+        return img
+    return cv2.resize(img, (max_width, int(h * max_width / w)), interpolation=cv2.INTER_AREA)
+
+
+class MotionGate:
+    """Cheap frame-difference check so the detectors can sleep while the gate is empty."""
+
+    def __init__(self, threshold: float = 0.004, size: int = 160) -> None:
+        self.threshold = threshold
+        self.size = size
+        self._prev: np.ndarray | None = None
+
+    def moved(self, frame: np.ndarray) -> bool:
+        h, w = frame.shape[:2]
+        small = cv2.resize(
+            frame, (self.size, max(1, int(h * self.size / w))), interpolation=cv2.INTER_AREA
+        )
+        gray = cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+        prev, self._prev = self._prev, gray
+        if prev is None or prev.shape != gray.shape:
+            return True
+        changed = np.count_nonzero(cv2.absdiff(gray, prev) > 18)
+        return bool(changed / gray.size >= self.threshold)

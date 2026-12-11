@@ -1,0 +1,152 @@
+"""Application settings: validated with pydantic, persisted as JSON in the SQLite `settings` table.
+
+Every value has a safe default, so a fresh install works. Settings changed in the dashboard are
+validated here before they are stored or applied.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+Provider = Literal["auto", "cpu", "cuda", "directml", "openvino"]
+
+
+class _Section(BaseModel):
+    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+
+
+class DetectionSettings(_Section):
+    vehicle_model: Literal["yolox-nano", "yolox-tiny"] = "yolox-nano"
+    vehicle_conf: float = Field(0.35, ge=0.05, le=0.95)
+    vehicle_iou: float = Field(0.45, ge=0.1, le=0.9)
+    # COCO labels the vehicle detector may report. "bicycle" is off by default (no plates).
+    vehicle_classes: list[str] = Field(
+        default_factory=lambda: ["car", "motorcycle", "bus", "truck"]
+    )
+    plate_model: Literal["yolo-v9-t-384-plate"] = "yolo-v9-t-384-plate"
+    plate_conf: float = Field(0.40, ge=0.05, le=0.95)
+    provider: Provider = "auto"
+    motion_gate: bool = True  # skip inference when nothing moves and no vehicle is tracked
+    motion_threshold: float = Field(0.004, ge=0.0, le=0.2)  # share of changed pixels
+    # Plates outside every vehicle box still start a track (the vehicle detector can miss bikes).
+    plate_only_tracks: bool = True
+
+
+class OcrSettings(_Section):
+    # cct-s: far better on Tamil Nadu plates in validation (cct-xs often drops the leading "T").
+    ocr_model: Literal["cct-xs-v2-global", "cct-s-v2-global"] = "cct-s-v2-global"
+    # Plates narrower than this are mostly misread, often with high confidence: skip them.
+    # (Two-row-shaped plate boxes use 0.6x this width: same character size.)
+    min_plate_width_px: int = Field(60, ge=8, le=1000)
+    min_sharpness: float = Field(10.0, ge=0.0, le=5000.0)  # variance of Laplacian; 0 disables
+    low_light_enhance: bool = True
+    low_light_brightness: float = Field(70.0, ge=0.0, le=255.0)
+    two_row_split: bool = True  # also read squarish plates as two stacked rows
+    two_row_max_aspect: float = Field(2.2, ge=1.0, le=4.0)
+    # When no valid number is read, also read the box extended downwards as two rows (the plate
+    # detector often boxes only the top row of a motorcycle plate).
+    two_row_extend: bool = True
+    indian_repair: bool = True
+    max_reads_per_track: int = Field(12, ge=1, le=100)  # OCR budget per vehicle
+    settle_reads: int = Field(5, ge=1, le=50)  # stop reading once this many reads agree
+
+
+class RecognitionSettings(_Section):
+    accept_conf: float = Field(0.80, ge=0.0, le=1.0)
+    min_char_conf: float = Field(0.50, ge=0.0, le=1.0)
+    min_agreement: float = Field(0.60, ge=0.0, le=1.0)
+    min_reads: int = Field(2, ge=1, le=50)
+    reject_conf: float = Field(0.35, ge=0.0, le=1.0)
+    require_valid_format: bool = True  # auto-accept only plates matching an Indian layout
+    max_edit_distance: int = Field(1, ge=0, le=3)  # reads this close are treated as one plate
+
+
+class TrackingSettings(_Section):
+    high_thresh: float = Field(0.50, ge=0.05, le=0.99)
+    low_thresh: float = Field(0.20, ge=0.01, le=0.95)
+    match_iou: float = Field(0.25, ge=0.05, le=0.95)
+    min_hits: int = Field(3, ge=1, le=30)
+    max_lost_s: float = Field(1.5, ge=0.1, le=30.0)
+    max_track_age_s: float = Field(120.0, ge=5.0, le=3600.0)
+    min_track_s: float = Field(0.4, ge=0.0, le=30.0)
+
+
+class EventSettings(_Section):
+    dedup_window_s: float = Field(30.0, ge=0.0, le=3600.0)
+    record_uncrossed: bool = False  # line mode: also log tracks that never crossed (as UNKNOWN)
+
+
+class ProcessingSettings(_Section):
+    max_fps: float = Field(8.0, ge=0.5, le=60.0)
+
+
+class StorageSettings(_Section):
+    retention_days_images: int = Field(30, ge=1, le=3650)
+    retention_days_events: int = Field(365, ge=1, le=36500)
+    max_storage_gb: float = Field(20.0, ge=0.1, le=10000.0)
+    jpeg_quality: int = Field(85, ge=40, le=100)
+
+
+class SecuritySettings(_Section):
+    session_hours: float = Field(12.0, ge=0.25, le=168.0)
+    # Hostnames (not IPs) cameras may use, e.g. "nvr.campus.local". Private IPs are always allowed.
+    allowed_camera_hosts: list[str] = Field(default_factory=list)
+
+    @field_validator("allowed_camera_hosts")
+    @classmethod
+    def _hosts(cls, v: list[str]) -> list[str]:
+        out = []
+        for raw in v:
+            h = raw.strip().lower()
+            if not h:
+                continue
+            if not all(c.isalnum() or c in "-." for c in h):
+                raise ValueError(f"invalid hostname: {h}")
+            out.append(h)
+        return out
+
+
+class Settings(_Section):
+    detection: DetectionSettings = Field(default_factory=DetectionSettings)
+    ocr: OcrSettings = Field(default_factory=OcrSettings)
+    recognition: RecognitionSettings = Field(default_factory=RecognitionSettings)
+    tracking: TrackingSettings = Field(default_factory=TrackingSettings)
+    events: EventSettings = Field(default_factory=EventSettings)
+    processing: ProcessingSettings = Field(default_factory=ProcessingSettings)
+    storage: StorageSettings = Field(default_factory=StorageSettings)
+    security: SecuritySettings = Field(default_factory=SecuritySettings)
+
+    def merged(self, patch: dict) -> Settings:
+        """Return new validated settings with `patch` (nested dict) applied on top."""
+        data = self.model_dump()
+        for section, values in patch.items():
+            if section not in data or not isinstance(values, dict):
+                raise ValueError(f"unknown settings section: {section}")
+            data[section].update(values)
+        return Settings.model_validate(data)
+
+
+class LineConfig(_Section):
+    """Virtual line in normalised image coordinates (0..1). `in_side` is the side vehicles
+    end up on when they ENTER, seen walking from (x1, y1) to (x2, y2)."""
+
+    x1: float = Field(0.05, ge=0.0, le=1.0)
+    y1: float = Field(0.6, ge=0.0, le=1.0)
+    x2: float = Field(0.95, ge=0.0, le=1.0)
+    y2: float = Field(0.6, ge=0.0, le=1.0)
+    in_side: Literal["left", "right"] = "left"
+    margin: float = Field(0.02, ge=0.0, le=0.3)  # dead band, as a share of the image diagonal
+
+
+CameraMode = Literal["in", "out", "line"]
+
+
+class CameraConfig(_Section):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$")
+    name: str = Field(min_length=1, max_length=60)
+    source: str = Field(min_length=1, max_length=500)
+    mode: CameraMode = "line"
+    line: LineConfig = Field(default_factory=LineConfig)
+    enabled: bool = True

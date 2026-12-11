@@ -221,5 +221,6 @@ tensorboard/
 trt_engine_cache/
 tensorrt/
 
-# VISION AI runtime data (database, plate snapshots)
+# VISION AI runtime data (database, evidence images, test videos) and downloaded models
 data/
+models/

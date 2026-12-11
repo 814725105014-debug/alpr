@@ -1,0 +1,8 @@
+# Outputs of the validation scripts
+*.json
+*.png
+*.jpg
+*.log
+live_runs/
+tracking_runs/
+__pycache__/
