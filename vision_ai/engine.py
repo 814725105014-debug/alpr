@@ -27,7 +27,12 @@ from vision_ai.cameras import open_address, redact
 from vision_ai.config import CameraConfig, Settings
 from vision_ai.db import Database
 from vision_ai.detectors import Detection, ModelBundle, PlateRead, load_models
-from vision_ai.direction import DirectionDecision, LineJudge, fixed_direction
+from vision_ai.direction import (
+    ONE_SIDED_REASON,
+    DirectionDecision,
+    LineJudge,
+    fixed_direction,
+)
 from vision_ai.evidence import EvidenceStore
 from vision_ai.imaging import Box, MotionGate, crop, downscale, to_jpeg
 from vision_ai.metrics import RollingStat, StageTimer
@@ -45,6 +50,8 @@ POST_CROSSING_GRACE_S = 5.0
 # A two-row plate is about 0.6x as wide as a single-row one with the same character size.
 TWO_ROW_SHAPE_MAX_ASPECT = 2.8
 TWO_ROW_WIDTH_FACTOR = 0.6
+# Replace the evidence photo when the vehicle has grown by this factor since it was taken.
+CLOSER_EVIDENCE_GROWTH = 1.25
 
 STATUS_RANK = {"rejected": 0, "pending": 1, "accepted": 2, "confirmed": 3, "corrected": 3}
 
@@ -63,6 +70,8 @@ class TrackState:
     best_ts: float = 0.0
     plate_det_confs: list[float] = field(default_factory=list)
     consensus: str = ""
+    evidence_vehicle_w: int = 0  # vehicle width in the stored evidence photo
+    plate_rel: tuple[float, float, float, float] | None = None  # plate box inside vehicle box
 
 
 @dataclass
@@ -72,6 +81,7 @@ class PipelineStats:
     tracks_started: int = 0
     tracks_noise: int = 0
     tracks_no_crossing: int = 0
+    tracks_one_sided: int = 0  # logged as UNKNOWN: probably crossed out of sight
     events: int = 0
     merged: int = 0
     ocr_reads: int = 0
@@ -266,6 +276,7 @@ class CameraPipeline:
                 continue
             st.plate_det_confs.append(p.confidence)
             if st.settled or st.ocr_attempts >= o.max_reads_per_track:
+                self._closer_evidence(frame, t, st, s)
                 continue
             width, height = p.box[2] - p.box[0], p.box[3] - p.box[1]
             min_width = float(o.min_plate_width_px)
@@ -279,17 +290,7 @@ class CameraPipeline:
             if plate_img is None:
                 continue
             st.ocr_attempts += 1
-            with self.timer.stage("ocr"):
-                read = self.bundle.reader.read(
-                    plate_img,
-                    det_conf=p.confidence,
-                    indian_repair=o.indian_repair,
-                    low_light_enhance=o.low_light_enhance,
-                    low_light_brightness=o.low_light_brightness,
-                    two_row_split=o.two_row_split,
-                    two_row_max_aspect=o.two_row_max_aspect,
-                    extended_img=(_extended_plate_crop(frame, p.box) if o.two_row_extend else None),
-                )
+            read = self._ocr(frame, plate_img, p, s)
             if read is None:
                 continue
             read.ts = ts
@@ -302,22 +303,75 @@ class CameraPipeline:
             self.stats.ocr_reads += 1
             score = read_weight(read)
             if score > st.best_score:
-                q = s.storage.jpeg_quality
                 st.best_score = score
                 st.best_ts = ts
-                st.frame_jpeg = to_jpeg(downscale(frame, 1920), q)
-                st.plate_jpeg = to_jpeg(crop(frame, p.box, 0.25, 0.6), q)
-                st.vehicle_jpeg = to_jpeg(crop(frame, t.int_box, 0.05, 0.05), q)
+                self._take_evidence(frame, t, st, p.box, s)
             v = vote(st.reads, s.recognition.max_edit_distance, o.indian_repair)
             st.consensus = v.plate
             if v.support >= o.settle_reads and v.agreement >= 0.8 and v.valid:
                 st.settled = True
 
+    def _ocr(
+        self, frame: np.ndarray, plate_img: np.ndarray, p: Detection, s: Settings
+    ) -> PlateRead | None:
+        o = s.ocr
+        with self.timer.stage("ocr"):
+            return self.bundle.reader.read(
+                plate_img,
+                det_conf=p.confidence,
+                indian_repair=o.indian_repair,
+                low_light_enhance=o.low_light_enhance,
+                low_light_brightness=o.low_light_brightness,
+                two_row_split=o.two_row_split,
+                two_row_max_aspect=o.two_row_max_aspect,
+                extended_img=(_extended_plate_crop(frame, p.box) if o.two_row_extend else None),
+            )
+
+    def _take_evidence(
+        self, frame: np.ndarray, t: Track, st: TrackState, plate_box: Box, s: Settings
+    ) -> None:
+        """Store the full frame, plate and vehicle photos, and where the plate sits inside the
+        vehicle box (used to re-crop the plate in closer photos without running detection)."""
+        q = s.storage.jpeg_quality
+        st.frame_jpeg = to_jpeg(downscale(frame, 1920), q)
+        st.plate_jpeg = to_jpeg(crop(frame, plate_box, 0.25, 0.6), q)
+        st.vehicle_jpeg = to_jpeg(crop(frame, t.int_box, 0.05, 0.05), q)
+        vx1, vy1, vx2, vy2 = t.int_box
+        vw, vh = max(1, vx2 - vx1), max(1, vy2 - vy1)
+        st.evidence_vehicle_w = vw
+        st.plate_rel = (
+            (plate_box[0] - vx1) / vw,
+            (plate_box[1] - vy1) / vh,
+            (plate_box[2] - vx1) / vw,
+            (plate_box[3] - vy1) / vh,
+        )
+
+    def _closer_evidence(self, frame: np.ndarray, t: Track, st: TrackState, s: Settings) -> None:
+        """After the plate has been read, keep replacing the evidence photos while the vehicle
+        keeps getting clearly bigger, so staff see the closest view. Costs no detection or OCR:
+        the plate is cropped where it sat inside the vehicle box when it was read."""
+        if not st.evidence_vehicle_w or st.plate_rel is None:
+            return
+        vx1, vy1, vx2, vy2 = t.int_box
+        vw, vh = vx2 - vx1, vy2 - vy1
+        if vw < st.evidence_vehicle_w * CLOSER_EVIDENCE_GROWTH:
+            return
+        rx1, ry1, rx2, ry2 = st.plate_rel
+        plate_box = (
+            int(vx1 + rx1 * vw),
+            int(vy1 + ry1 * vh),
+            int(vx1 + rx2 * vw),
+            int(vy1 + ry2 * vh),
+        )
+        self._take_evidence(frame, t, st, plate_box, s)
+
     def _fallback_evidence(
         self, frame: np.ndarray, t: Track, st: TrackState, ts: float, s: Settings
     ) -> None:
-        """Until a plate is read, keep the photo where the vehicle looks biggest."""
+        """Until a plate is read, keep the photo where the vehicle looks biggest; after that,
+        keep the closest view."""
         if st.best_score >= 0:
+            self._closer_evidence(frame, t, st, s)
             return
         area = _area(t.int_box)
         if area > st.fallback_area * 1.15:
@@ -349,6 +403,12 @@ class CameraPipeline:
             decision.reason = (
                 f"in view for over {s.tracking.max_track_age_s:.0f}s; {decision.reason}"
             )
+        if not decision.passage and self.camera.mode == "line" and self.judge is not None:
+            points = [((b[0] + b[2]) / 2, float(b[3])) for _, b in t.history]
+            reason = self.judge.one_sided_reason(points)
+            if reason:  # probably crossed out of sight: record it for review, never as IN/OUT
+                self.stats.tracks_one_sided += 1
+                decision = DirectionDecision("UNKNOWN", True, reason, t.last_seen)
         if not decision.passage:
             self.stats.tracks_no_crossing += 1
             return None
@@ -423,10 +483,10 @@ class CameraPipeline:
         if window <= 0 or not event["plate_candidate"]:
             return None
         for other in self.db.recent_events(self.camera.id, event["first_seen"] - window):
-            if other["direction"] != event["direction"] or other["status"] in (
-                "confirmed",
-                "corrected",
-            ):
+            if other["status"] in ("confirmed", "corrected"):
+                continue
+            one_sided = _is_one_sided(other) or _is_one_sided(event)
+            if other["direction"] != event["direction"] and not one_sided:
                 continue
             if not similar(
                 other["plate_candidate"], event["plate_candidate"], s.recognition.max_edit_distance
@@ -436,6 +496,13 @@ class CameraPipeline:
                 "merged_tracks": other["merged_tracks"] + 1,
                 "last_seen": max(other["last_seen"], event["last_seen"]),
             }
+            if _is_one_sided(other) and not _is_one_sided(event):
+                # The other piece of this vehicle saw the actual crossing: its direction wins.
+                fields |= {
+                    "direction": event["direction"],
+                    "direction_reason": event["direction_reason"],
+                    "ts": event["ts"],
+                }
             better = (STATUS_RANK[event["status"]], event["ocr_confidence"]) > (
                 STATUS_RANK[other["status"]],
                 other["ocr_confidence"],
@@ -547,6 +614,12 @@ def public_event(e: dict) -> dict:
     for kind in ("frame", "plate", "vehicle"):
         out[f"has_{kind}_image"] = bool(e.get(f"{kind}_image"))
     return out
+
+
+def _is_one_sided(event: dict) -> bool:
+    return event["direction"] == "UNKNOWN" and str(event.get("direction_reason", "")).startswith(
+        ONE_SIDED_REASON
+    )
 
 
 def _center(box: Box) -> tuple[float, float]:

@@ -1,6 +1,6 @@
 """End-to-end pipeline tests on scripted scenes: one event per passage, direction, voting,
 deduplication, evidence, and the three recognition outcomes."""
-# pylint: disable=redefined-outer-name,import-outside-toplevel,invalid-name  # pytest fixtures, scene names
+# pylint: disable=redefined-outer-name,import-outside-toplevel,invalid-name,protected-access  # pytest fixtures, scene names
 
 from __future__ import annotations
 
@@ -225,3 +225,54 @@ def test_waiting_vehicle_plate_is_read_after_it_crosses(rig):
     assert [(e["direction"], e["plate"], e["status"]) for e in events] == [
         ("IN", "TN45AB1234", "accepted")
     ]
+
+
+def test_vehicle_lost_at_the_line_is_logged_unknown_for_review(rig):
+    build, V = rig
+    # Drives towards the line and disappears just before it (occlusion / camera gap): it most
+    # likely crossed unseen. Record it for review, never as IN or OUT.
+    near = (260, 110, 380, 230)  # bottom edge 10 px before the line
+    events, _, pipe, _ = build([V(0, 20, DOWN[0], near, reads=["TN45AB1234"])])
+    assert [(e["direction"], e["plate"]) for e in events] == [("UNKNOWN", "TN45AB1234")]
+    assert events[0]["direction_reason"].startswith("seen on one side of the line only")
+    assert pipe.stats.tracks_one_sided == 1
+
+
+def test_crossing_hidden_by_a_gap_gives_one_event_not_two(rig):
+    build, V = rig
+    before = V(0, 20, DOWN[0], (260, 110, 380, 230), reads=["TN45AB1234"])
+    after = V(45, 65, (260, 140, 380, 260), DOWN[1], reads=["TN45AB1234"])  # 2.5 s later
+    _, db, pipe, _ = build([before, after])
+    rows = db.list_events(db_q())
+    assert len(rows) == 1 and rows[0]["direction"] == "UNKNOWN" and rows[0]["merged_tracks"] == 2
+    assert pipe.stats.tracks_one_sided == 2
+
+
+def test_one_sided_piece_takes_the_direction_of_the_real_crossing(rig):
+    build, V = rig
+    # Lost briefly while stopping at the line, then re-acquired and driven through.
+    stop = V(0, 20, DOWN[0], (260, 110, 380, 230), reads=["TN45AB1234"])
+    go = V(40, 70, (260, 100, 380, 220), DOWN[1], reads=["TN45AB1234"])
+    _, db, _, _ = build([stop, go])
+    rows = db.list_events(db_q())
+    assert [(r["direction"], r["merged_tracks"]) for r in rows] == [("IN", 2)]
+
+
+def test_evidence_photo_is_the_closest_view(rig, monkeypatch):
+    from vision_ai import engine
+
+    build, V = rig
+    s = Settings()
+    s.ocr.settle_reads = 2  # OCR stops early, while the vehicle is still far away
+    grow = V(0, 30, (280, 40, 360, 120), (200, 280, 440, 460), reads=["TN45AB1234"])
+    widths = []
+    real = engine.CameraPipeline._closer_evidence
+
+    def spy(self, frame, t, st, s_):
+        real(self, frame, t, st, s_)
+        widths.append(st.evidence_vehicle_w)
+
+    monkeypatch.setattr(engine.CameraPipeline, "_closer_evidence", spy)
+    events, *_ = build([grow], settings=s)
+    assert len(events) == 1 and events[0]["reads"] == 2
+    assert widths and widths[-1] > widths[0]  # photo replaced as the plate came closer

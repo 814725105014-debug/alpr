@@ -55,7 +55,8 @@ class Track:
 
     def predicted(self, now: float) -> tuple[float, float, float, float]:
         dt = max(0.0, min(now - self.last_seen, 2.0))
-        return tuple(b + v * dt for b, v in zip(self.box, self.velocity, strict=True))  # type: ignore[return-value]
+        pred = tuple(b + v * dt for b, v in zip(self.box, self.velocity, strict=True))
+        return pred  # type: ignore[return-value]
 
     @property
     def label(self) -> str:

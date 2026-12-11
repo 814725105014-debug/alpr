@@ -97,13 +97,37 @@ def apply_retention(
 
     usage = store.usage_bytes()
     if usage > max_bytes:
+        freed, usage = _shrink_to(db, store, usage, max_bytes * 0.9)
+        removed_images += freed
+    orphans = sweep_orphans(db, store)
+    if removed_images or removed_events or orphans:
+        log.info(
+            "Retention removed %d images, %d events and %d orphan files",
+            removed_images,
+            removed_events,
+            orphans,
+        )
+    return {
+        "images": removed_images,
+        "events": removed_events,
+        "orphans": orphans,
+        "usage_bytes": usage,
+    }
+
+
+def _shrink_to(db: Database, store: EvidenceStore, usage: int, target: float) -> tuple[int, int]:
+    """Delete the oldest images, batch by batch, until the folder is under `target` bytes."""
+    removed = 0
+    while usage > target:
         rows = db.query(
             "SELECT id, frame_image, plate_image, vehicle_image FROM events "
             "WHERE frame_image IS NOT NULL "
             "OR plate_image IS NOT NULL OR vehicle_image IS NOT NULL ORDER BY ts LIMIT 500"
         )
+        if not rows:
+            break
         for r in rows:
-            if usage <= max_bytes * 0.9:
+            if usage <= target:
                 break
             for col in ("frame_image", "vehicle_image", "plate_image"):
                 path = store.resolve(r[col])
@@ -111,13 +135,34 @@ def apply_retention(
                     size = path.stat().st_size
                     if store.delete(r[col]):
                         usage -= size
-                        removed_images += 1
+                        removed += 1
             db.update_event(
                 r["id"], {"frame_image": None, "plate_image": None, "vehicle_image": None}
             )
-    if removed_images or removed_events:
-        log.info("Retention removed %d images and %d events", removed_images, removed_events)
-    return {"images": removed_images, "events": removed_events, "usage_bytes": usage}
+    return removed, usage
+
+
+def sweep_orphans(db: Database, store: EvidenceStore, min_age_s: float = 3600.0) -> int:
+    """Delete image files that no event refers to (e.g. written just before a crash, before the
+    event row was saved). Files younger than `min_age_s` are left alone: their event may still
+    be on its way to the database."""
+    cutoff = time.time() - min_age_s
+    referenced = {
+        v
+        for r in db.query("SELECT frame_image, plate_image, vehicle_image FROM events")
+        for v in (r["frame_image"], r["plate_image"], r["vehicle_image"])
+        if v
+    }
+    removed = 0
+    for path in list(store.root.rglob("*")):
+        if path.suffix not in (".jpg", ".tmp") or not path.is_file():
+            continue
+        rel = path.relative_to(store.root).as_posix()
+        with contextlib.suppress(OSError):
+            if rel not in referenced and path.stat().st_mtime < cutoff:
+                path.unlink()
+                removed += 1
+    return removed
 
 
 class RetentionWorker:

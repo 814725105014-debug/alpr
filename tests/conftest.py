@@ -90,7 +90,8 @@ class FakeVehicle:
         if not self.start <= i <= self.end:
             return None
         a = (i - self.start) / max(1, self.end - self.start)
-        return tuple(int(f + (t - f) * a) for f, t in zip(self.box_from, self.box_to, strict=True))  # type: ignore[return-value]
+        box = tuple(int(f + (t - f) * a) for f, t in zip(self.box_from, self.box_to, strict=True))
+        return box  # type: ignore[return-value]
 
     def plate_at(self, i: int) -> tuple[int, int, int, int] | None:
         b = self.box_at(i)

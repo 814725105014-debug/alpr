@@ -340,9 +340,10 @@ class ModelBundle:
 
 
 def load_models(
-    settings_detection, settings_ocr, model_dir: Path = models.DEFAULT_MODEL_DIR
+    settings_detection, settings_ocr, model_dir: str | Path = models.DEFAULT_MODEL_DIR
 ) -> ModelBundle:
     """Load all three models from `model_dir`. Raises models.ModelMissingError if any is absent."""
+    model_dir = Path(model_dir)
     providers = onnx_providers(settings_detection.provider)
     v_name, p_name, o_name = (
         settings_detection.vehicle_model,

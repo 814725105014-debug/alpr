@@ -105,14 +105,15 @@ def validate_source(source: str, *, data_dir: Path, allowed_hosts: list[str]) ->
             )
         # keep the user's placeholders; only shortcut expansion ("192.168.1.7" -> http://…/video)
         return str(normalize_source(text))
-    videos = (data_dir / "videos").resolve()
-    path = Path(text)
-    resolved = (path if path.is_absolute() else videos / path).resolve()
-    if videos not in resolved.parents:
+    videos = os.path.realpath(data_dir / "videos")
+    # Normalise first, then require the result to stay inside the videos folder (also for absolute
+    # paths, and after following links), so a camera can never read any other file on the PC.
+    candidate = os.path.realpath(os.path.normpath(os.path.join(videos, text)))
+    if not os.path.normcase(candidate).startswith(os.path.normcase(videos) + os.sep):
         raise CameraSourceError(f"Video files must be inside {videos}.")
-    if not resolved.is_file():
-        raise CameraSourceError(f"Video file not found: {resolved.name}")
-    return str(resolved)
+    if not os.path.isfile(candidate):
+        raise CameraSourceError(f"Video file not found: {os.path.basename(candidate)}")
+    return candidate
 
 
 def open_address(source: str) -> str | int:

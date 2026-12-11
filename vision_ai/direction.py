@@ -37,6 +37,14 @@ class DirectionDecision:
     crossed_at: float | None = None
 
 
+# A track that never crossed but was lost this close to the line while approaching it (or first
+# seen this close while moving away) most likely crossed out of sight: an occlusion or a camera
+# gap. Distances are shares of the image diagonal, measured beyond the dead band.
+ONE_SIDED_NEAR = 0.06
+ONE_SIDED_MIN_TRAVEL = 0.04
+ONE_SIDED_REASON = "seen on one side of the line only"
+
+
 class LineJudge:
     def __init__(self, line: LineConfig, frame_size: tuple[int, int]) -> None:
         self.line = line
@@ -65,6 +73,20 @@ class LineJudge:
         elif side != state.last_side:
             state.crossings.append((ts, side))
         state.last_side = side
+
+    def one_sided_reason(self, points: list[tuple[float, float]]) -> str | None:
+        """For a track that did not cross: explain why it is still worth a review event, or None.
+        `points` are the track's road-contact points, oldest first."""
+        if len(points) < 2:
+            return None
+        first = abs(self.signed_distance(*points[0]))
+        last = abs(self.signed_distance(*points[-1]))
+        near = self.line.margin + ONE_SIDED_NEAR
+        if last <= near and first - last >= ONE_SIDED_MIN_TRAVEL:
+            return f"{ONE_SIDED_REASON}: lost close to the line while approaching it"
+        if first <= near and last - first >= ONE_SIDED_MIN_TRAVEL:
+            return f"{ONE_SIDED_REASON}: first seen close to the line, moving away"
+        return None
 
     def last_crossing(self, track_id: int) -> float | None:
         """Time of the track's latest side change so far, or None (does not end the track)."""

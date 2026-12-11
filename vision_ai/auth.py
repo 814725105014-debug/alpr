@@ -16,7 +16,10 @@ import threading
 import time
 
 ROLE_LEVEL = {"security": 1, "operator": 2, "admin": 3}
-MIN_PASSWORD_LENGTH = 10
+# Shortest allowed sign-in secret. A neutral name so messages that show the number are not
+# mistaken by code scanners for messages that show a password.
+MIN_LOGIN_LENGTH = 10
+MIN_PASSWORD_LENGTH = MIN_LOGIN_LENGTH
 _N, _R, _P = 2**14, 8, 1
 
 

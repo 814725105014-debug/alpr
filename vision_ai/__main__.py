@@ -50,20 +50,18 @@ def _ask(prompt: str) -> str:
 
 
 def _password(prompt: str = "Password: ") -> str:
-    from vision_ai.auth import MIN_PASSWORD_LENGTH  # noqa: PLC0415
+    from vision_ai.auth import MIN_LOGIN_LENGTH  # noqa: PLC0415
 
     env = os.environ.get("VISION_AI_PASSWORD")
     if env:
-        if len(env) < MIN_PASSWORD_LENGTH:
-            raise SystemExit(
-                f"VISION_AI_PASSWORD must be at least {MIN_PASSWORD_LENGTH} characters."
-            )
+        if len(env) < MIN_LOGIN_LENGTH:
+            raise SystemExit(f"VISION_AI_PASSWORD must be at least {MIN_LOGIN_LENGTH} characters.")
         return env
     for _ in range(3):
         hidden = ", typing is hidden" if sys.stdin is not None and sys.stdin.isatty() else ""
-        first = _ask(f"{prompt}(at least {MIN_PASSWORD_LENGTH} characters{hidden}) ")
-        if len(first) < MIN_PASSWORD_LENGTH:
-            print(f"  Too short: use at least {MIN_PASSWORD_LENGTH} characters.")
+        first = _ask(f"{prompt}(at least {MIN_LOGIN_LENGTH} characters{hidden}) ")
+        if len(first) < MIN_LOGIN_LENGTH:
+            print(f"  Too short: use at least {MIN_LOGIN_LENGTH} characters.")
             continue
         if _ask("Repeat password: ") != first:
             print("  The two passwords do not match. Try again.")

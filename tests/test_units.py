@@ -214,7 +214,7 @@ def test_redaction_never_shows_credentials():
         redact("rtsp://admin:s3cret@192.168.1.20:554/stream1?token=abc")
         == "rtsp://192.168.1.20:554/stream1"
     )
-    assert "s3cret" not in redact("http://u:s3cret@10.0.0.1/video")
+    assert "s3cret" not in redact("http://u:s3cret@10.0.0.1/video")  # trufflehog:ignore (fake)
 
 
 def test_env_placeholder_expanded_only_when_opening(monkeypatch):
@@ -368,6 +368,7 @@ def test_extended_plate_crop_covers_the_area_below_the_box():
 
 def test_ocr_defaults_follow_validation():
     o = Settings().ocr
+    # pylint: disable-next=no-member  # pydantic field defaults confuse pylint's inference
     assert (o.ocr_model, o.min_plate_width_px, o.two_row_extend) == ("cct-s-v2-global", 60, True)
 
 
@@ -386,3 +387,11 @@ def test_partial_top_row_reads_do_not_outvote_the_full_plate():
     v = vote([pr("TN37")] * 8 + [pr("TN37LR9978")] * 3)
     assert v.plate == "TN37LR9978" and v.support == 3
     assert vote([pr("TN37")] * 3).plate == "TN37"  # only partial reads: kept for review
+
+
+def test_one_sided_reason_only_for_tracks_ending_or_starting_at_the_line():
+    j = LineJudge(LineConfig(x1=0, y1=0.5, x2=1, y2=0.5, in_side="right", margin=0.02), (640, 480))
+    assert "approaching" in j.one_sided_reason([(320, 100), (320, 230)])
+    assert "moving away" in j.one_sided_reason([(320, 250), (320, 400)])
+    assert j.one_sided_reason([(320, 100), (320, 150)]) is None  # stopped far from the line
+    assert j.one_sided_reason([(320, 236), (320, 238)]) is None  # standing on it, no travel

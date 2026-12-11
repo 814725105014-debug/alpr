@@ -11,7 +11,7 @@ import time
 from vision_ai.config import CameraConfig, Settings
 from vision_ai.db import SCHEMA_VERSION, Database, EventQuery, start_of_day
 from vision_ai.evaluation import export_verified
-from vision_ai.evidence import EvidenceStore, apply_retention
+from vision_ai.evidence import EvidenceStore, apply_retention, sweep_orphans
 from vision_ai.store import EntryStore
 
 
@@ -178,3 +178,30 @@ def test_export_verified_only_human_checked(tmp_path):
     text = (out / "labels.csv").read_text()
     assert "TN45AB1234" in text and "TN01G1234" in text and "KA01MN4321" not in text
     assert export_verified(db, tmp_path / "evidence", tmp_path / "e2", include_auto=True) == 3
+
+
+def test_storage_cap_keeps_deleting_past_one_batch(tmp_path):
+    db = Database()
+    store = EvidenceStore(tmp_path / "evidence")
+    base = time.time() - 3600
+    for i in range(1200):  # more than one 500-event batch over the cap
+        e = db.insert_event(ev(ts=base + i))
+        db.update_event(e["id"], {"frame_image": store.save(e["id"], "frame", b"x" * 100, base)})
+    r = apply_retention(db, store, image_days=30, event_days=365, max_bytes=10_000)
+    assert r["usage_bytes"] <= 9_000 and r["images"] > 1000
+    left = db.query("SELECT COUNT(*) AS n FROM events WHERE frame_image IS NOT NULL")[0]["n"]
+    assert left <= 90  # the newest images are the ones kept
+
+
+def test_orphan_images_without_an_event_are_swept(tmp_path):
+    db = Database()
+    store = EvidenceStore(tmp_path / "evidence")
+    kept = db.insert_event(ev())
+    db.update_event(kept["id"], {"frame_image": store.save(kept["id"], "frame", b"k", time.time())})
+    orphan = store.root / store.save("deadbeef", "frame", b"o", time.time())  # crash before insert
+    fresh = store.root / store.save("cafe", "plate", b"f", time.time())
+    old = time.time() - 2 * 3600
+    os.utime(orphan, (old, old))
+    assert sweep_orphans(db, store) == 1
+    assert not orphan.exists() and fresh.exists()  # recent files are left for their event
+    assert store.resolve(db.get_event(kept["id"])["frame_image"]) is not None
