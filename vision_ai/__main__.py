@@ -149,8 +149,8 @@ def _run(args, data_dir, models_dir) -> int:
     retention.start()
     if db.count_users() == 0:
         print(
-            "\n  No user accounts yet. Create one in another window:\n"
-            "    python -m vision_ai user add admin --role admin\n"
+            "\n  No user accounts yet. Open the dashboard on this PC to create the administrator,\n"
+            "  or run in another window: python -m vision_ai user add admin --role admin\n"
         )
     if not db.list_cameras():
         print(

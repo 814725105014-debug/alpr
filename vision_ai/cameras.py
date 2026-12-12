@@ -16,6 +16,7 @@ opened. Credentials are never returned to the browser or written to logs: use `r
 from __future__ import annotations
 
 import ipaddress
+import ntpath
 import os
 import re
 from pathlib import Path
@@ -109,7 +110,9 @@ def validate_source(source: str, *, data_dir: Path, allowed_hosts: list[str]) ->
     # Normalise first, then require the result to stay inside the videos folder (also for absolute
     # paths, and after following links), so a camera can never read any other file on the PC.
     candidate = os.path.realpath(os.path.normpath(os.path.join(videos, text)))
-    if not os.path.normcase(candidate).startswith(os.path.normcase(videos) + os.sep):
+    # Off Windows, a drive or network path (C:\..., \\server\...) can never be inside videos/.
+    foreign = os.name != "nt" and bool(ntpath.splitdrive(text)[0])
+    if foreign or not os.path.normcase(candidate).startswith(os.path.normcase(videos) + os.sep):
         raise CameraSourceError(f"Video files must be inside {videos}.")
     if not os.path.isfile(candidate):
         raise CameraSourceError(f"Video file not found: {os.path.basename(candidate)}")

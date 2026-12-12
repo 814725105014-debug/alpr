@@ -26,7 +26,9 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 
+from vision_ai import __version__
 from vision_ai import models as model_registry
+from vision_ai import vehicles as registry
 from vision_ai.auth import (
     LoginThrottle,
     dummy_verify,
@@ -78,6 +80,36 @@ class SourceTestBody(BaseModel):
     source: str = Field(min_length=1, max_length=500)
 
 
+class SetupBody(BaseModel):
+    username: str = Field(pattern=r"^[A-Za-z0-9_.-]{3,32}$")
+    password: str = Field(min_length=8, max_length=256)
+
+
+class VehicleBody(BaseModel):
+    plate: str = Field(min_length=4, max_length=20)
+    owner: str | None = Field(None, max_length=80)
+    category: str | None = Field(None, max_length=20)
+    department: str | None = Field(None, max_length=80)
+    phone: str | None = Field(None, max_length=30)
+    vehicle_type: str | None = Field(None, max_length=32)
+    status: Literal["allowed", "blocked"] | None = None
+    note: str | None = Field(None, max_length=300)
+    valid_until: float | str | None = None
+
+
+class ImportBody(BaseModel):
+    csv: str = Field(min_length=1, max_length=5_000_000)
+
+
+LOCAL_CLIENTS = {"127.0.0.1", "::1", "localhost", "testclient"}
+STATIC_FILES = {
+    "favicon.png": "image/png",
+    "srm-trichy-logo.png": "image/png",
+    "vision-ai-logo.svg": "image/svg+xml",
+    "vision-ai-mark.svg": "image/svg+xml",
+}
+
+
 class UserBody(BaseModel):
     username: str = Field(pattern=r"^[A-Za-z0-9_.-]{3,32}$")
     password: str | None = Field(None, max_length=256)
@@ -97,7 +129,7 @@ def create_app(  # noqa: PLR0915 - route definitions share the app's closures
     monitor = SystemMonitor(Path(data_dir))
     usage_cache = {"at": 0.0, "bytes": 0}
     app = FastAPI(
-        title="VISION AI", version="0.2.0", docs_url=None, redoc_url=None, openapi_url=None
+        title="VISION AI", version=__version__, docs_url=None, redoc_url=None, openapi_url=None
     )
 
     @app.middleware("http")
@@ -149,9 +181,55 @@ def create_app(  # noqa: PLR0915 - route definitions share the app's closures
     def index() -> str:
         return (STATIC / "index.html").read_text(encoding="utf-8")
 
+    @app.get("/static/{name}")
+    def static_file(name: str) -> FileResponse:
+        if name not in STATIC_FILES or not (STATIC / name).is_file():
+            raise HTTPException(404, "Not found")
+        return FileResponse(
+            STATIC / name,
+            media_type=STATIC_FILES[name],
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    @app.get("/favicon.ico")
+    def favicon() -> FileResponse:
+        return static_file("favicon.png")
+
     @app.get("/api/health")
     def health() -> dict:
-        return {"ok": True, "users_configured": db.count_users() > 0}
+        return {"ok": True, "users_configured": db.count_users() > 0, "version": __version__}
+
+    # ---- first run: create the first administrator from the gate PC itself ----------------
+    @app.get("/api/setup")
+    def setup_status(request: Request) -> dict:
+        return {
+            "needed": db.count_users() == 0,
+            "local": client_of(request) in LOCAL_CLIENTS,
+            "version": __version__,
+        }
+
+    @app.post("/api/setup")
+    def setup(body: SetupBody, request: Request, response: Response) -> dict:
+        client = client_of(request)
+        if client not in LOCAL_CLIENTS:
+            raise HTTPException(403, "Create the first account on the gate PC itself.")
+        if db.count_users() > 0:
+            raise HTTPException(409, "An account already exists. Sign in instead.")
+        db.upsert_user(body.username, hash_password(body.password), "admin")
+        db.audit(body.username, "setup_admin_created", {}, client)
+        token, hashed = new_token()
+        ttl = engine.settings.security.session_hours * 3600
+        db.create_session(hashed, body.username, ttl, client)
+        response.set_cookie(
+            COOKIE,
+            token,
+            max_age=int(ttl),
+            httponly=True,
+            samesite="strict",
+            secure=secure_cookies,
+            path="/",
+        )
+        return {"username": body.username, "role": "admin"}
 
     @app.post("/api/login")
     def login(body: LoginBody, request: Request, response: Response) -> dict:
@@ -216,6 +294,8 @@ def create_app(  # noqa: PLR0915 - route definitions share the app's closures
             "retention_last_run": retention.last_run if retention else None,
         }
         out["user"] = user
+        out["vehicles"] = db.count_vehicles()
+        out["version"] = __version__
         return out
 
     # ---- events -----------------------------------------------------------------------------
@@ -242,7 +322,8 @@ def create_app(  # noqa: PLR0915 - route definitions share the app's closures
 
     @app.get("/api/events")
     def list_events(q: Q, _: Security) -> dict:
-        return {"items": [public_event(e) for e in db.list_events(q)], "total": db.count_events(q)}
+        items = registry.annotate(db, [public_event(e) for e in db.list_events(q)])
+        return {"items": items, "total": db.count_events(q)}
 
     @app.get("/api/events.csv")
     def export_csv(q: Q, user: Security, request: Request) -> StreamingResponse:
@@ -295,7 +376,7 @@ def create_app(  # noqa: PLR0915 - route definitions share the app's closures
         e = db.get_event(event_id)
         if not e:
             raise HTTPException(404, "Event not found")
-        out = public_event(e)
+        out = registry.annotate(db, [public_event(e)])[0]
         out["reviews"] = db.reviews_for(event_id)
         return out
 
@@ -314,7 +395,8 @@ def create_app(  # noqa: PLR0915 - route definitions share the app's closures
     @app.get("/api/plates/{plate}/history")
     def plate_history(plate: str, _: Security) -> dict:
         p = normalize(plate)[:16]
-        return {"plate": p, "items": [public_event(e) for e in db.plate_history(p)]}
+        items = registry.annotate(db, [public_event(e) for e in db.plate_history(p)])
+        return {"plate": p, "items": items, "vehicle": db.get_vehicle(p)}
 
     @app.delete("/api/events/{event_id}")
     def delete_event(event_id: str, user: Admin, request: Request) -> dict:
@@ -341,7 +423,8 @@ def create_app(  # noqa: PLR0915 - route definitions share the app's closures
         offset: int = Query(0, ge=0),
     ) -> dict:
         q = EventQuery(status=status, limit=limit, offset=offset)
-        return {"items": [public_event(e) for e in db.list_events(q)], "total": db.count_events(q)}
+        items = registry.annotate(db, [public_event(e) for e in db.list_events(q)])
+        return {"items": items, "total": db.count_events(q)}
 
     @app.post("/api/events/{event_id}/review")
     def review(event_id: str, body: ReviewBody, user: Operator, request: Request) -> dict:
@@ -574,6 +657,71 @@ def create_app(  # noqa: PLR0915 - route definitions share the app's closures
                 engine.unsubscribe(q)
 
         return StreamingResponse(stream(), media_type="text/event-stream")
+
+    # ---- registered vehicles ----------------------------------------------------------------
+    @app.get("/api/vehicles")
+    def list_vehicles(
+        _: Security, q: str = Query("", max_length=40), status: str | None = None
+    ) -> dict:
+        if status and status not in ("allowed", "blocked"):
+            raise HTTPException(422, "status must be allowed or blocked")
+        items = db.list_vehicles(q.strip(), status)
+        return {"items": items, "total": len(items), "counts": db.count_vehicles()}
+
+    @app.get("/api/vehicles.csv")
+    def vehicles_csv(user: Operator, request: Request) -> Response:
+        audit(user, "export_vehicles", request)
+        return Response(
+            "\ufeff" + registry.export_csv(db),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="vision-ai-vehicles.csv"'},
+        )
+
+    @app.get("/api/vehicles/{plate}")
+    def get_vehicle(plate: str, _: Security) -> dict:
+        v = db.get_vehicle(normalize(plate)[:16])
+        if not v:
+            raise HTTPException(404, "This vehicle is not registered.")
+        return v
+
+    @app.post("/api/vehicles")
+    def save_vehicle(body: VehicleBody, user: Operator, request: Request) -> dict:
+        try:
+            plate = registry.clean_plate(body.plate)
+            fields = registry.clean_fields(body.model_dump(exclude_unset=True, exclude={"plate"}))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if fields.get("status") == "blocked" and not has_role(user["role"], "admin"):
+            raise HTTPException(403, "Only an administrator can block a vehicle.")
+        existing = db.get_vehicle(plate)
+        if existing and existing["status"] == "blocked" and not has_role(user["role"], "admin"):
+            raise HTTPException(403, "Only an administrator can change a blocked vehicle.")
+        saved = db.upsert_vehicle(plate, fields, user["username"])
+        audit(
+            user,
+            "update_vehicle" if existing else "add_vehicle",
+            request,
+            plate=plate,
+            status=saved["status"],
+        )
+        return saved
+
+    @app.delete("/api/vehicles/{plate}")
+    def delete_vehicle(plate: str, user: Admin, request: Request) -> dict:
+        p = normalize(plate)[:16]
+        if not db.delete_vehicle(p):
+            raise HTTPException(404, "This vehicle is not registered.")
+        audit(user, "delete_vehicle", request, plate=p)
+        return {"ok": True}
+
+    @app.post("/api/vehicles/import")
+    def import_vehicles(body: ImportBody, user: Admin, request: Request) -> dict:
+        try:
+            result = registry.import_csv(db, body.csv, user["username"])
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        audit(user, "import_vehicles", request, added=result["added"], updated=result["updated"])
+        return result
 
     # ---- users and audit --------------------------------------------------------------------
     @app.get("/api/users")

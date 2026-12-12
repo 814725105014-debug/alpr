@@ -872,6 +872,29 @@ class Engine:
                 self._subscribers.remove(q)
 
     def publish(self, event: dict) -> None:
+        if event.get("type") in ("event", "event_updated") and isinstance(event.get("event"), dict):
+            event = self._with_registry(event)
+        with self._sub_lock:
+            for q in self._subscribers:
+                with contextlib.suppress(queue.Full):
+                    q.put_nowait(event)
+
+    def _with_registry(self, message: dict) -> dict:
+        """Attach the registered-vehicle match; a blocked plate on a new event raises an alert."""
+        # pylint: disable-next=import-outside-toplevel  # avoids an import cycle
+        from vision_ai.vehicles import annotate  # noqa: PLC0415
+
+        try:
+            ev = annotate(self.db, [dict(message["event"])])[0]
+        except Exception:  # pylint: disable=broad-exception-caught  # never block the event feed
+            log.exception("vehicle registry lookup failed")
+            return message
+        reg = ev.get("registry") or {}
+        if message["type"] == "event" and reg.get("match") == "blocked":
+            self._send({"type": "alert", "level": "blocked", "event": ev})
+        return {**message, "event": ev}
+
+    def _send(self, event: dict) -> None:
         with self._sub_lock:
             for q in self._subscribers:
                 with contextlib.suppress(queue.Full):

@@ -25,6 +25,8 @@ from vision_ai.config import CameraConfig, Settings
 STATUSES = ("accepted", "pending", "rejected", "confirmed", "corrected")
 DIRECTIONS = ("IN", "OUT", "UNKNOWN")
 ROLES = ("admin", "operator", "security")
+VEHICLE_CATEGORIES = ("staff", "student", "visitor", "service", "official", "other")
+VEHICLE_STATUSES = ("allowed", "blocked")
 
 MIGRATIONS: list[tuple[int, str, str]] = [
     (
@@ -159,6 +161,28 @@ MIGRATIONS: list[tuple[int, str, str]] = [
                valid, CASE WHEN valid = 1 THEN 'accepted' ELSE 'pending' END,
                'imported from prototype log', NULL, ts, ts
         FROM entries;
+        """,
+    ),
+    (
+        3,
+        "registered vehicles (allow list and block list)",
+        """
+        CREATE TABLE vehicles (
+            plate TEXT PRIMARY KEY,
+            owner TEXT NOT NULL DEFAULT '',
+            category TEXT NOT NULL DEFAULT 'staff'
+                CHECK (category IN ('staff','student','visitor','service','official','other')),
+            department TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL DEFAULT '',
+            vehicle_type TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'allowed' CHECK (status IN ('allowed','blocked')),
+            note TEXT NOT NULL DEFAULT '',
+            valid_until REAL,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL,
+            updated_by TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX idx_vehicles_status ON vehicles(status);
         """,
     ),
 ]
@@ -459,6 +483,86 @@ class Database:
             with contextlib.suppress(ValueError):
                 item["detail"] = json.loads(item["detail"])
             out.append(item)
+        return out
+
+    # ---- registered vehicles -------------------------------------------------------------------
+    VEHICLE_FIELDS = (
+        "owner",
+        "category",
+        "department",
+        "phone",
+        "vehicle_type",
+        "status",
+        "note",
+        "valid_until",
+    )
+
+    def list_vehicles(self, search: str = "", status: str | None = None) -> list[dict]:
+        clauses, args = [], []
+        if search:
+            like = f"%{search.upper()}%"
+            clauses.append("(plate LIKE ? OR UPPER(owner) LIKE ? OR UPPER(department) LIKE ?)")
+            args += [like, like, like]
+        if status:
+            clauses.append("status = ?")
+            args.append(status)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self.query(f"SELECT * FROM vehicles {where} ORDER BY plate", args)
+        return [dict(r) for r in rows]
+
+    def get_vehicle(self, plate: str) -> dict | None:
+        rows = self.query("SELECT * FROM vehicles WHERE plate = ?", (plate,))
+        return dict(rows[0]) if rows else None
+
+    def vehicles_for(self, plates: Iterable[str]) -> dict[str, dict]:
+        wanted = sorted({p for p in plates if p})
+        out: dict[str, dict] = {}
+        for i in range(0, len(wanted), 500):
+            chunk = wanted[i : i + 500]
+            rows = self.query(
+                f"SELECT * FROM vehicles WHERE plate IN ({', '.join('?' * len(chunk))})", chunk
+            )
+            out.update({r["plate"]: dict(r) for r in rows})
+        return out
+
+    def upsert_vehicle(self, plate: str, fields: dict, user: str = "") -> dict:
+        if not plate:
+            raise ValueError("a plate number is needed")
+        data = {k: fields[k] for k in self.VEHICLE_FIELDS if k in fields}
+        if "category" in data and data["category"] not in VEHICLE_CATEGORIES:
+            raise ValueError(f"category must be one of {VEHICLE_CATEGORIES}")
+        if "status" in data and data["status"] not in VEHICLE_STATUSES:
+            raise ValueError(f"status must be one of {VEHICLE_STATUSES}")
+        now = time.time()
+        with self.tx() as db:
+            exists = db.execute("SELECT 1 FROM vehicles WHERE plate = ?", (plate,)).fetchone()
+            if exists:
+                if data:
+                    sets = ", ".join(f"{k} = ?" for k in data)
+                    db.execute(
+                        f"UPDATE vehicles SET {sets}, updated_at = ?, updated_by = ? "
+                        "WHERE plate = ?",
+                        [*data.values(), now, user, plate],
+                    )
+            else:
+                cols = ["plate", *data, "created_at", "updated_at", "updated_by"]
+                db.execute(
+                    f"INSERT INTO vehicles ({', '.join(cols)}) "
+                    f"VALUES ({', '.join('?' * len(cols))})",
+                    [plate, *data.values(), now, now, user],
+                )
+        got = self.get_vehicle(plate)
+        assert got is not None
+        return got
+
+    def delete_vehicle(self, plate: str) -> bool:
+        with self.tx() as db:
+            return db.execute("DELETE FROM vehicles WHERE plate = ?", (plate,)).rowcount > 0
+
+    def count_vehicles(self) -> dict:
+        rows = self.query("SELECT status, COUNT(*) AS n FROM vehicles GROUP BY status")
+        out = dict.fromkeys(VEHICLE_STATUSES, 0)
+        out.update({r["status"]: r["n"] for r in rows})
         return out
 
     # ---- events -----------------------------------------------------------------------------
