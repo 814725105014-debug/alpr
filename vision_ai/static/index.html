@@ -3,12 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VISION AI · Gate console</title>
+<title>VISION AI · Campus gate console</title>
+<link rel="icon" type="image/png" href="/static/favicon.png">
 <meta name="color-scheme" content="light dark">
 <style>
 :root{
   --bg:#edf0f2; --surface:#fff; --surface-2:#f5f7f8; --ink:#101b24; --muted:#56666f; --line:#d5dbe0;
-  --blue:#1b4b9b; --blue-ink:#fff; --green:#17794c; --green-bg:#e3f4ea; --amber:#9a5300; --amber-bg:#fdf0dc;
+  --blue:#1d4fa8; --blue-ink:#fff; --teal:#0d8f7f; --srm:#2962ae; --green:#17794c; --green-bg:#e3f4ea; --amber:#9a5300; --amber-bg:#fdf0dc;
   --red:#b3261e; --red-bg:#fbe4e2; --focus:#1b4b9b; --shadow:0 1px 2px rgba(16,27,36,.06), 0 4px 14px rgba(16,27,36,.05);
   --in:#17794c; --out:#1b4b9b; --unk:#9a5300;
   --plate-bg:#fff; --plate-ink:#111; --plate-edge:#111;
@@ -167,17 +168,57 @@ tbody tr:hover{background:var(--surface-2)}
 .sysgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
 pre{white-space:pre-wrap;word-break:break-word;font-size:12.5px;background:var(--surface-2);padding:10px;border-radius:8px;margin:0}
 
+/* branding */
+.brand{align-items:center}
+.brand img.mark{width:36px;height:36px;display:block;flex:none}
+.brand .wm{display:flex;flex-direction:column;line-height:1}
+.brand .wm small{white-space:nowrap;font:600 10.5px/1.2 var(--body);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-top:3px}
+.srmchip{display:flex;align-items:center;background:var(--srm);border-radius:8px;padding:4px 10px;height:44px}
+.srmchip img{height:36px;width:auto;display:block}
+.foot{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;padding:18px 16px 26px;color:var(--muted);font-size:13px;text-align:center}
+.foot b{color:var(--ink);font-weight:600}
+
+/* registry badges */
+.reg{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:6px;font-size:12.5px;font-weight:600;white-space:nowrap;border:1px solid transparent;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.reg.registered{background:var(--green-bg);color:var(--green)}
+.reg.unregistered{background:var(--surface-2);color:var(--muted);border-color:var(--line)}
+.reg.expired{background:var(--amber-bg);color:var(--amber)}
+.reg.blocked{background:var(--red);color:#fff;letter-spacing:.04em}
+:root[data-theme="dark"] .reg.blocked{color:#1a0503}
+.reg.maybe{border-style:dashed;border-color:currentColor}
+.card.blocked{box-shadow:inset 4px 0 0 var(--red)}
+.vstatus{font-weight:700}
+.vstatus.blocked{color:var(--red)}.vstatus.allowed{color:var(--green)}
+.formgrid .wide{grid-column:1/-1}
+
+/* blocked-vehicle alarm */
+.alarm{position:fixed;inset:0;z-index:30;display:flex;align-items:flex-start;justify-content:center;padding:6vh 16px;background:rgba(60,6,4,.55)}
+.alarm .box{width:min(640px,100%);background:var(--surface);border-radius:16px;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.45);border:2px solid var(--red)}
+.alarm .head{display:flex;align-items:center;gap:12px;padding:16px 20px;background:var(--red);color:#fff;font:700 22px/1.2 var(--display);letter-spacing:.03em;animation:flash 1s steps(2) infinite}
+:root[data-theme="dark"] .alarm .head{color:#1a0503}
+.alarm .inner{padding:18px 20px 20px;display:flex;flex-direction:column;gap:14px}
+.alarm .pics{display:grid;grid-template-columns:2fr 1fr;gap:10px}
+.alarm .pics img{width:100%;border-radius:8px;border:1px solid var(--line);display:block}
+@keyframes flash{0%{filter:none}50%{filter:brightness(1.25)}}
+
 /* login + dialog */
-.login{max-width:380px;margin:12vh auto;padding:26px}
+.login{max-width:430px;margin:7vh auto 0;padding:0;overflow:hidden}
+.login .lband{background:var(--srm);padding:16px 22px;display:flex;justify-content:center}
+.login .lband img{height:62px;width:auto;display:block}
+.login .lbody{padding:22px 26px 24px}
+.login .lbrand{display:flex;justify-content:center;margin-bottom:14px}
+.login .lbrand img{height:56px;width:auto}
 .login h2{font:700 24px var(--display);margin:0 0 4px}
+.login .collab{margin:16px 0 0;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px;text-align:center}
 dialog{border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);padding:0;width:min(980px,calc(100vw - 24px));max-height:calc(100vh - 40px);box-shadow:0 24px 70px rgba(0,0,0,.35)}
 dialog::backdrop{background:rgba(5,10,15,.55)}
 .dlg{padding:18px 20px 20px;display:flex;flex-direction:column;gap:14px}
 .dlg h2{margin:0;font:700 20px var(--display)}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:600;z-index:20;max-width:90vw}
 
+@media (max-width:900px){ .srmchip{display:none} }
 @media (max-width:1020px){ .live{grid-template-columns:minmax(0,1fr)} .rv{grid-template-columns:1fr} }
-@media (max-width:560px){ .evidence{grid-template-columns:1fr} .card{grid-template-columns:72px 1fr} .thumb{width:72px;height:50px} .rv .grid2{grid-template-columns:1fr} }
+@media (max-width:560px){ .brand .wm small{display:none} .alarm .pics{grid-template-columns:1fr} .evidence{grid-template-columns:1fr} .card{grid-template-columns:72px 1fr} .thumb{width:72px;height:50px} .rv .grid2{grid-template-columns:1fr} }
 @media (prefers-reduced-motion:reduce){ *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important} }
 </style>
 </head>
@@ -189,10 +230,12 @@ dialog::backdrop{background:rgba(5,10,15,.55)}
 </svg>
 
 <header class="top">
-  <div class="brand"><h1>VISION <b>AI</b></h1></div>
+  <div class="brand"><img class="mark" src="/static/vision-ai-mark.svg" alt=""><div class="wm"><h1>VISION <b>AI</b></h1><small>Campus gate intelligence</small></div></div>
+  <div class="srmchip" title="SRM Institute of Science and Technology, Tiruchirappalli"><img src="/static/srm-trichy-logo.png" alt="SRM Institute of Science and Technology, Tiruchirappalli"></div>
   <nav class="tabs" role="tablist" id="tabs" hidden>
     <button class="tab" role="tab" data-tab="live" aria-selected="true">Live</button>
     <button class="tab" role="tab" data-tab="history" aria-selected="false">History</button>
+    <button class="tab" role="tab" data-tab="vehicles" aria-selected="false">Vehicles</button>
     <button class="tab" role="tab" data-tab="analytics" aria-selected="false">Analytics</button>
     <button class="tab" role="tab" data-tab="review" aria-selected="false" data-role="operator">Review<span class="count" id="reviewCount" hidden></span></button>
     <button class="tab" role="tab" data-tab="settings" aria-selected="false" data-role="admin">Settings</button>
@@ -207,14 +250,26 @@ dialog::backdrop{background:rgba(5,10,15,.55)}
 <main>
   <!-- sign in -->
   <section class="panel login" id="loginView" hidden>
-    <h2>Sign in</h2>
-    <p class="hint" id="loginHint">Gate console for security staff, operators and administrators.</p>
-    <form id="loginForm" class="dlg" style="padding:14px 0 0">
-      <div class="field"><label for="lu">Username</label><input id="lu" type="text" autocomplete="username" required></div>
-      <div class="field"><label for="lp">Password</label><input id="lp" type="password" autocomplete="current-password" required></div>
-      <div class="result bad" id="loginErr" role="alert"></div>
-      <button class="btn primary" type="submit">Sign in</button>
-    </form>
+    <div class="lband"><img src="/static/srm-trichy-logo.png" alt="SRM Institute of Science and Technology, Tiruchirappalli"></div>
+    <div class="lbody">
+      <div class="lbrand"><img src="/static/vision-ai-logo.svg" alt="VISION AI, campus gate intelligence"></div>
+      <h2 id="loginTitle">Sign in</h2>
+      <p class="hint" id="loginHint">Gate console for security staff, operators and administrators.</p>
+      <form id="loginForm" class="dlg" style="padding:14px 0 0">
+        <div class="field"><label for="lu">Username</label><input id="lu" type="text" autocomplete="username" required></div>
+        <div class="field"><label for="lp">Password</label><input id="lp" type="password" autocomplete="current-password" required></div>
+        <div class="result bad" id="loginErr" role="alert"></div>
+        <button class="btn primary" type="submit">Sign in</button>
+      </form>
+      <form id="setupForm" class="dlg" style="padding:14px 0 0" hidden>
+        <div class="field"><label for="su">Administrator username</label><input id="su" type="text" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]{3,32}" value="admin"><span class="hint">Letters, numbers, dot, dash or underscore.</span></div>
+        <div class="field"><label for="sp">Password</label><input id="sp" type="password" autocomplete="new-password" required minlength="8"><span class="hint">At least 8 characters. Keep it safe: it controls every setting.</span></div>
+        <div class="field"><label for="sp2">Type the password again</label><input id="sp2" type="password" autocomplete="new-password" required minlength="8"></div>
+        <div class="result bad" id="setupErr" role="alert"></div>
+        <button class="btn primary" type="submit">Create administrator and start</button>
+      </form>
+      <p class="collab">Developed in collaboration with <b>SRM TRP Engineering College</b>, Tiruchirappalli</p>
+    </div>
   </section>
 
   <!-- live -->
@@ -253,8 +308,25 @@ dialog::backdrop{background:rgba(5,10,15,.55)}
         <div class="field"><label for="fCam">Camera</label><select id="fCam"><option value="">All</option></select></div>
         <div class="actions"><button class="btn" type="reset">Clear</button><button class="btn primary" type="submit">Search</button></div>
       </form>
-      <div class="tablewrap"><table><thead><tr><th>Time</th><th>Dir</th><th>Plate</th><th>Vehicle</th><th>Status</th><th>OCR</th><th>Camera</th><th>Evidence</th></tr></thead><tbody id="histBody"></tbody></table></div>
+      <div class="tablewrap"><table><thead><tr><th>Time</th><th>Dir</th><th>Plate</th><th>Vehicle</th><th>Status</th><th>Registry</th><th>OCR</th><th>Camera</th><th>Evidence</th></tr></thead><tbody id="histBody"></tbody></table></div>
       <div class="pager"><span class="sub" id="pageInfo"></span><button class="btn" id="prev" type="button">Previous</button><button class="btn" id="next" type="button">Next</button></div>
+    </section>
+  </section>
+
+  <!-- vehicles -->
+  <section id="view-vehicles" hidden>
+    <section class="panel">
+      <header><h2>Registered vehicles</h2><span class="sub" id="vhCount"></span><span class="spacer"></span>
+        <button class="btn" id="vhImport" type="button" data-role="admin">Import CSV</button>
+        <input type="file" id="vhFile" accept=".csv,text/csv" hidden>
+        <a class="btn" id="vhCsv" href="/api/vehicles.csv" download data-role="operator"><svg class="i"><use href="#i-down"/></svg>Export CSV</a>
+        <button class="btn primary" id="vhAdd" type="button" data-role="operator">Add vehicle</button></header>
+      <form class="body filters" id="vhForm" style="grid-template-columns:minmax(0,420px) minmax(0,200px)">
+        <div class="field"><label for="vhQ">Search</label><input id="vhQ" type="search" placeholder="Plate, owner or department" autocomplete="off"></div>
+        <div class="field"><label for="vhStatus">List</label><select id="vhStatus"><option value="">All</option><option value="allowed">Allowed</option><option value="blocked">Blocked</option></select></div>
+      </form>
+      <p class="hint" style="padding:0 16px 12px">Every vehicle at the gate is checked against this list. A blocked plate raises an alarm on every open console. CSV columns: plate, owner, category, department, phone, vehicle_type, status, note, valid_until.</p>
+      <div class="tablewrap"><table><thead><tr><th>Plate</th><th>Owner</th><th>Category</th><th>Department</th><th>Vehicle</th><th>List</th><th>Valid until</th><th>Note</th></tr></thead><tbody id="vhBody"></tbody></table></div>
     </section>
   </section>
 
@@ -291,6 +363,8 @@ dialog::backdrop{background:rgba(5,10,15,.55)}
     <div id="setBody"></div>
   </section>
 </main>
+<footer class="foot"><img src="/static/vision-ai-mark.svg" alt="" width="20" height="20"><span><b>VISION AI</b> <span id="ver"></span> · Developed in collaboration with SRM TRP Engineering College, Tiruchirappalli · Runs fully offline on this computer</span></footer>
+<div class="alarm" id="alarm" role="alertdialog" aria-modal="true" aria-labelledby="alarmTitle" hidden></div>
 
 <dialog id="detail" aria-labelledby="dTitle"><div class="dlg" id="detailBody"></div></dialog>
 <div class="sr" aria-live="polite" id="announce"></div>
@@ -352,6 +426,17 @@ const STATUS_TEXT = {accepted: "Auto-accepted", confirmed: "Confirmed", correcte
 const badge = (s) => h("span", {class: `badge ${s}`, text: STATUS_TEXT[s] || s});
 const dirEl = (d) => h("span", {class: `dir ${d}`, text: d === "UNKNOWN" ? "?" : d, title: d});
 const typeName = (t) => (t || "unknown").replace("_", "-");
+const CATEGORY_TEXT = {staff: "Staff", student: "Student", visitor: "Visitor", service: "Service", official: "Official", other: "Other"};
+function regBadge(r){
+  if (!r) return null;
+  const who = [r.owner, CATEGORY_TEXT[r.category]].filter(Boolean).join(" · ");
+  const text = {registered: who ? `Registered · ${who}` : "Registered", blocked: "BLOCKED", expired: "Pass expired", unregistered: "Not registered"}[r.match] || r.match;
+  const el = h("span", {class: `reg ${r.match}${r.certain ? "" : " maybe"}`, text: r.certain ? text : `${text}?`});
+  el.title = r.certain ? (r.match === "blocked" && r.note ? `Blocked: ${r.note}` : text)
+    : "Possible match on an uncertain reading. Check the photo before acting.";
+  return el;
+}
+const dateText = (ts) => ts ? new Date(ts * 1000).toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"}) : "—";
 const pct = (x) => x == null ? "—" : `${Math.round(x * 100)}%`;
 function when(ts){
   const d = new Date(ts * 1000), now = new Date();
@@ -366,12 +451,34 @@ function showLogin(){
   me = null; $("#tabs").hidden = true; $("#logout").hidden = true; $("#who").textContent = "";
   $$("main > section").forEach((s) => s.hidden = true); $("#loginView").hidden = false;
   if (es){ es.close(); es = null; } clearInterval(statusTimer); $("#video").removeAttribute("src");
-  api("/api/health").then((hl) => { if (!hl.users_configured) $("#loginHint").textContent = "No accounts exist yet. On the gate PC run: python -m vision_ai user add admin --role admin"; }).catch(() => {});
+  $("#loginForm").hidden = false; $("#setupForm").hidden = true; $("#loginTitle").textContent = "Sign in";
+  $("#loginHint").textContent = "Gate console for security staff, operators and administrators.";
   setTimeout(() => $("#lu").focus(), 50);
+  api("/api/setup").then((st) => {
+    $("#ver").textContent = st.version || "";
+    if (!st.needed) return;
+    $("#loginTitle").textContent = "Welcome to VISION AI";
+    if (st.local){
+      $("#loginForm").hidden = true; $("#setupForm").hidden = false;
+      $("#loginHint").textContent = "First start: create the administrator account. You can add guards and operators later under Settings → Users.";
+      setTimeout(() => $("#sp").focus(), 50);
+    } else {
+      $("#loginHint").textContent = "No accounts exist yet. Open VISION AI on the gate computer itself to create the administrator account.";
+    }
+  }).catch(() => {});
 }
+$("#setupForm").onsubmit = async (ev) => {
+  ev.preventDefault(); $("#setupErr").textContent = "";
+  if ($("#sp").value !== $("#sp2").value){ $("#setupErr").textContent = "The two passwords are different. Type them again."; return; }
+  try {
+    await api("/api/setup", {method: "POST", body: {username: $("#su").value.trim(), password: $("#sp").value}});
+    $("#sp").value = $("#sp2").value = ""; armSound(); toast("Administrator created. Next, add your gate camera.");
+    await start(); showTab("settings");
+  } catch (e){ $("#setupErr").textContent = e.message; }
+};
 $("#loginForm").onsubmit = async (ev) => {
   ev.preventDefault(); $("#loginErr").textContent = "";
-  try { await api("/api/login", {method: "POST", body: {username: $("#lu").value.trim(), password: $("#lp").value}}); $("#lp").value = ""; start(); }
+  try { await api("/api/login", {method: "POST", body: {username: $("#lu").value.trim(), password: $("#lp").value}}); $("#lp").value = ""; armSound(); start(); }
   catch (e){ $("#loginErr").textContent = e.message; }
 };
 $("#logout").onclick = async () => { await api("/api/logout", {method: "POST"}).catch(() => {}); showLogin(); };
@@ -380,7 +487,8 @@ async function start(){
   try { me = await api("/api/me"); } catch { return; }
   $("#loginView").hidden = true; $("#tabs").hidden = false; $("#logout").hidden = false;
   $("#who").textContent = `${me.username} · ${me.role}`;
-  $$("#tabs .tab").forEach((t) => t.hidden = t.dataset.role ? !can(t.dataset.role) : false);
+  $$("#tabs .tab, #view-vehicles [data-role]").forEach((t) => t.hidden = t.dataset.role ? !can(t.dataset.role) : false);
+  api("/api/health").then((hl) => { $("#ver").textContent = hl.version || ""; }).catch(() => {});
   $("#fType").replaceChildren(h("option", {value: ""}, "All"), ...TYPES.map((t) => h("option", {value: t}, typeName(t))));
   await loadCameras();
   showTab(tryLS(() => sessionStorage.getItem("vai-tab")) || "live");
@@ -395,7 +503,7 @@ function showTab(name){
   $$("#tabs .tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.tab === name)));
   $$("main > section").forEach((s) => s.hidden = s.id !== `view-${name}`);
   tryLS(() => sessionStorage.setItem("vai-tab", name));
-  ({live: loadLive, history: loadHistory, analytics: loadAnalytics, review: loadReview, settings: () => showSettings("cameras")})[name]?.();
+  ({live: loadLive, history: loadHistory, vehicles: loadVehicles, analytics: loadAnalytics, review: loadReview, settings: () => showSettings("cameras")})[name]?.();
 }
 $$("#tabs .tab").forEach((t) => t.onclick = () => showTab(t.dataset.tab));
 
@@ -424,9 +532,10 @@ async function loadLive(){
 function eventCard(e, isNew){
   const th = h("span", {class: "thumb"});
   if (e.has_plate_image || e.has_vehicle_image) th.append(h("img", {alt: "", loading: "lazy", src: img(e, e.has_plate_image ? "plate" : "vehicle")}));
-  return h("li", {class: `card${isNew ? " new" : ""}`, tabindex: "0", onclick: () => openDetail(e.id), onkeydown: (k) => { if (k.key === "Enter") openDetail(e.id); }},
+  const blocked = e.registry?.match === "blocked";
+  return h("li", {class: `card${isNew ? " new" : ""}${blocked ? " blocked" : ""}`, tabindex: "0", onclick: () => openDetail(e.id), onkeydown: (k) => { if (k.key === "Enter") openDetail(e.id); }},
     th, h("div", {class: "meta"},
-      h("div", {class: "line1"}, dirEl(e.direction), plateEl(e, "s")),
+      h("div", {class: "line1"}, dirEl(e.direction), plateEl(e, "s"), regBadge(e.registry)),
       h("div", {class: "line1"}, badge(e.status), h("span", {class: "muted", text: `${typeName(e.vehicle_type)} · ${when(e.ts)} · OCR ${pct(e.ocr_confidence)}`}))));
 }
 function renderLatest(newId){
@@ -481,6 +590,7 @@ function listen(){
     } else if (ev.type === "event_updated"){
       latest = latest.map((e) => e.id === ev.event.id ? ev.event : e); renderLatest(); refreshReviewCount();
     } else if (ev.type === "cameras"){ loadCameras(); }
+    else if (ev.type === "alert" && ev.level === "blocked"){ raiseAlarm(ev.event); }
   };
 }
 async function refreshReviewCount(){
@@ -497,7 +607,8 @@ async function openDetail(id){
   const pic = (kind, label) => (e[`has_${kind}_image`] ? h("a", {href: img(e, kind), target: "_blank", rel: "noopener", "aria-label": `Open ${label}`}, h("img", {src: img(e, kind), alt: label})) : h("div", {class: "empty", text: `No ${label}`}));
   const kv = [["Time", new Date(e.ts * 1000).toLocaleString()], ["Direction", `${e.direction} (${e.direction_reason || "—"})`],
     ["Vehicle", `${typeName(e.vehicle_type)} (${pct(e.vehicle_confidence)})`], ["Trusted plate", e.plate || "— (not confirmed)"],
-    ["Best candidate", e.plate_candidate || "—"], ["Raw OCR", e.plate_raw || "—"], ["Status", `${STATUS_TEXT[e.status]}: ${e.status_reason}`],
+    ["Best candidate", e.plate_candidate || "—"],
+    ["Vehicle list", registryText(e.registry)], ["Raw OCR", e.plate_raw || "—"], ["Status", `${STATUS_TEXT[e.status]}: ${e.status_reason}`],
     ["OCR confidence", `${pct(e.ocr_confidence)} (weakest character ${pct(e.min_char_confidence)})`],
     ["Per character", (e.char_confidences || []).map((c) => Math.round(c * 100)).join(" · ") || "—"],
     ["Plate detector", pct(e.det_confidence)], ["Readings", `${e.reads} (agreement ${pct(e.agreement)})`],
@@ -512,11 +623,20 @@ async function openDetail(id){
     (e.reviews || []).length ? h("div", {}, h("div", {class: "muted", text: "Review history"}), ...e.reviews.map((r) => h("div", {class: "muted", text: `${new Date(r.ts * 1000).toLocaleString()} · ${r.username} · ${r.action}: ${r.old_plate || "—"} → ${r.new_plate || "—"}${r.note ? ` (${r.note})` : ""}`}))) : null,
     h("div", {class: "actions"},
       (e.plate || e.plate_candidate) ? h("button", {class: "btn", type: "button", onclick: () => plateHistory(e.plate || e.plate_candidate)}, "All visits of this plate") : null,
+      e.plate && can("operator") && e.registry?.match === "unregistered" ? h("button", {class: "btn", type: "button", onclick: () => { $("#detail").close(); editVehicle({plate: e.plate, vehicle_type: e.vehicle_type}); }}, "Add to vehicle list") : null,
       can("operator") && ["pending", "rejected"].includes(e.status) ? h("button", {class: "btn primary", type: "button", onclick: () => { $("#detail").close(); showTab("review"); }}, "Review") : null,
       can("admin") ? h("button", {class: "btn danger", type: "button", onclick: async () => {
         if (!confirm("Delete this event and its images permanently? This cannot be undone.")) return;
         await api(`/api/events/${encodeURIComponent(e.id)}`, {method: "DELETE"}); $("#detail").close(); toast("Event deleted"); loadLive(); }}, "Delete event") : null));
   if (!$("#detail").open) $("#detail").showModal();
+}
+function registryText(r){
+  if (!r) return "No readable plate";
+  const sure = r.certain ? "" : " (uncertain reading: check the photo)";
+  if (r.match === "unregistered") return `Not on the list${sure}`;
+  const who = [r.owner, CATEGORY_TEXT[r.category], r.department].filter(Boolean).join(", ");
+  const base = {registered: "Registered", blocked: "BLOCKED", expired: `Pass expired on ${dateText(r.valid_until)}`}[r.match] || r.match;
+  return `${base}${who ? ` · ${who}` : ""}${r.match === "blocked" && r.note ? ` · ${r.note}` : ""}${sure}`;
 }
 async function plateHistory(plate){
   $("#detail").close(); $("#histForm").reset(); $("#fPlate").value = plate; showTab("history");
@@ -539,9 +659,9 @@ async function loadHistory(){
   const tb = $("#histBody");
   tb.replaceChildren(...(r.items.length ? r.items.map((e) => h("tr", {tabindex: "0", onclick: () => openDetail(e.id), onkeydown: (k) => { if (k.key === "Enter") openDetail(e.id); }},
     h("td", {class: "num", text: when(e.ts)}), h("td", {}, dirEl(e.direction)), h("td", {}, plateEl(e, "s")),
-    h("td", {text: typeName(e.vehicle_type)}), h("td", {}, badge(e.status)), h("td", {class: "num", text: pct(e.ocr_confidence)}),
+    h("td", {text: typeName(e.vehicle_type)}), h("td", {}, badge(e.status)), h("td", {}, regBadge(e.registry) || "—"), h("td", {class: "num", text: pct(e.ocr_confidence)}),
     h("td", {text: e.camera_id}), h("td", {text: [e.has_frame_image && "frame", e.has_plate_image && "plate"].filter(Boolean).join(", ") || "—"})))
-    : [h("tr", {}, h("td", {colspan: 8, class: "empty"}, h("strong", {text: "No matching events"}), "Try a wider date range or fewer characters."))]));
+    : [h("tr", {}, h("td", {colspan: 9, class: "empty"}, h("strong", {text: "No matching events"}), "Try a wider date range or fewer characters."))]));
   $("#histCount").textContent = `${r.total} event${r.total === 1 ? "" : "s"}`;
   $("#pageInfo").textContent = r.total ? `${page * 50 + 1}–${Math.min(r.total, page * 50 + 50)} of ${r.total}` : "";
   $("#prev").disabled = page === 0; $("#next").disabled = (page + 1) * 50 >= r.total;
@@ -633,6 +753,123 @@ function reviewItem(e){
       h("div", {class: "actions"}, h("button", {class: "btn danger", type: "button", onclick: () => send("reject")}, "Reject"), confirmBtn)));
   return wrap;
 }
+
+/* ---------- registered vehicles ---------- */
+let vhTimer = null;
+async function loadVehicles(){
+  const p = new URLSearchParams();
+  if ($("#vhQ").value.trim()) p.set("q", $("#vhQ").value.trim());
+  if ($("#vhStatus").value) p.set("status", $("#vhStatus").value);
+  const r = await api(`/api/vehicles?${p}`).catch((e) => { toast(e.message); return {items: [], total: 0, counts: {allowed: 0, blocked: 0}}; });
+  $("#vhCount").textContent = `${r.counts.allowed} allowed · ${r.counts.blocked} blocked`;
+  const now = Date.now() / 1000;
+  $("#vhBody").replaceChildren(...(r.items.length ? r.items.map((v) => h("tr", {tabindex: "0", style: can("operator") ? null : "cursor:default",
+      onclick: () => editVehicle(v), onkeydown: (k) => { if (k.key === "Enter") editVehicle(v); }},
+    h("td", {}, plateEl({plate: v.plate}, "s")), h("td", {text: v.owner || "—"}), h("td", {text: CATEGORY_TEXT[v.category] || v.category}),
+    h("td", {text: v.department || "—"}), h("td", {text: v.vehicle_type ? typeName(v.vehicle_type) : "—"}),
+    h("td", {}, h("span", {class: `vstatus ${v.status}`, text: v.status === "blocked" ? "Blocked" : "Allowed"})),
+    h("td", {class: "num"}, v.valid_until && v.valid_until < now ? h("span", {class: "reg expired", text: `Expired ${dateText(v.valid_until)}`}) : dateText(v.valid_until)),
+    h("td", {style: "white-space:normal;min-width:160px", text: v.note || ""})))
+    : [h("tr", {}, h("td", {colspan: 8, class: "empty"}, h("strong", {text: r.total === 0 && !p.toString() ? "No vehicles registered yet" : "No matching vehicles"}),
+        can("operator") && !p.toString() ? "Add staff and student vehicles one by one, or import a CSV list from the office." : "Try fewer characters or a different list."))]));
+}
+$("#vhForm").onsubmit = (e) => { e.preventDefault(); loadVehicles(); };
+$("#vhQ").oninput = () => { clearTimeout(vhTimer); vhTimer = setTimeout(loadVehicles, 250); };
+$("#vhStatus").onchange = loadVehicles;
+$("#vhAdd").onclick = () => editVehicle({});
+$("#vhImport").onclick = () => $("#vhFile").click();
+$("#vhFile").onchange = async () => {
+  const f = $("#vhFile").files[0]; $("#vhFile").value = "";
+  if (!f) return;
+  if (f.size > 5 * 1024 * 1024){ toast("That file is over 5 MB. Split it into smaller files."); return; }
+  try {
+    const r = await api("/api/vehicles/import", {method: "POST", body: {csv: await f.text()}});
+    toast(`Imported: ${r.added} added, ${r.updated} updated${r.error_count ? `, ${r.error_count} rows skipped` : ""}`);
+    if (r.error_count) alert(`Some rows were skipped:\n\n${r.errors.join("\n")}${r.error_count > r.errors.length ? "\n…" : ""}`);
+    loadVehicles();
+  } catch (e){ toast(e.message); }
+};
+function editVehicle(v){
+  if (!can("operator")) return;
+  const isNew = !v.plate || !v.updated_at;
+  const lockedBlocked = v.status === "blocked" && !can("admin");
+  const f = (id, label, el, hint) => h("div", {class: "field"}, h("label", {for: id, text: label}), el, hint ? h("span", {class: "hint", text: hint}) : null);
+  const plate = h("input", {id: "vePlate", type: "text", value: v.plate || "", required: true, maxlength: "20", autocomplete: "off", readonly: isNew ? null : true,
+    style: "font:700 20px var(--display);letter-spacing:.06em;text-transform:uppercase"});
+  const owner = h("input", {id: "veOwner", type: "text", value: v.owner || "", maxlength: "80"});
+  const cat = h("select", {id: "veCat"}, Object.entries(CATEGORY_TEXT).map(([k, t]) => h("option", {value: k, selected: k === (v.category || "staff")}, t)));
+  const dept = h("input", {id: "veDept", type: "text", value: v.department || "", maxlength: "80", placeholder: "e.g. EEE, Admin office"});
+  const phone = h("input", {id: "vePhone", type: "text", value: v.phone || "", maxlength: "80", inputmode: "tel"});
+  const vtype = h("select", {id: "veType"}, h("option", {value: ""}, "Not set"), TYPES.filter((t) => t !== "unknown").map((t) => h("option", {value: t, selected: t === v.vehicle_type}, typeName(t))));
+  const status = h("select", {id: "veStatus"}, h("option", {value: "allowed", selected: v.status !== "blocked"}, "Allowed"),
+    h("option", {value: "blocked", selected: v.status === "blocked", disabled: !can("admin")}, can("admin") ? "Blocked (raise alarm)" : "Blocked (administrators only)"));
+  const until = h("input", {id: "veUntil", type: "date", value: v.valid_until ? new Date(v.valid_until * 1000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10) : ""});
+  const note = h("textarea", {id: "veNote", maxlength: "300", placeholder: "Shown to the guard. For a blocked vehicle, say why and what to do."}, v.note || "");
+  const msg = h("div", {class: "result bad", role: "alert"});
+  const form = h("form", {class: "dlg"},
+    h("div", {class: "actions", style: "justify-content:space-between"}, h("h2", {id: "dTitle", text: isNew ? "Add vehicle" : "Edit vehicle"}),
+      h("button", {class: "btn", type: "button", onclick: () => $("#detail").close()}, "Close")),
+    lockedBlocked ? h("p", {class: "hint", text: "This vehicle is blocked. Only an administrator can change it."}) : null,
+    h("div", {class: "formgrid"},
+      f("vePlate", "Plate number", plate, isNew ? "Spaces and dashes are removed." : null), f("veOwner", "Owner", owner),
+      f("veCat", "Category", cat), f("veDept", "Department", dept), f("vePhone", "Phone", phone, "Optional. Only staff with access can see it."),
+      f("veType", "Vehicle", vtype), f("veStatus", "List", status), f("veUntil", "Valid until", until, "Optional. Leave empty for no end date."),
+      h("div", {class: "field wide"}, h("label", {for: "veNote", text: "Note"}), note)),
+    msg,
+    h("div", {class: "actions"},
+      !isNew && can("admin") ? h("button", {class: "btn danger", type: "button", onclick: async () => {
+        if (!confirm(`Remove ${fmtPlate(v.plate)} from the vehicle list?`)) return;
+        try { await api(`/api/vehicles/${encodeURIComponent(v.plate)}`, {method: "DELETE"}); $("#detail").close(); toast("Vehicle removed"); loadVehicles(); }
+        catch (e){ msg.textContent = e.message; } }}, "Remove from list") : null,
+      h("button", {class: "btn primary", type: "submit", disabled: lockedBlocked}, isNew ? "Add vehicle" : "Save changes")));
+  form.onsubmit = async (ev) => {
+    ev.preventDefault(); msg.textContent = "";
+    const body = {plate: plate.value, owner: owner.value.trim(), category: cat.value, department: dept.value.trim(), phone: phone.value.trim(),
+      vehicle_type: vtype.value, status: status.value, note: note.value.trim(), valid_until: until.value || ""};
+    try { const saved = await api("/api/vehicles", {method: "POST", body}); $("#detail").close(); toast(`${fmtPlate(saved.plate)} saved`);
+      if (!$("#view-vehicles").hidden) loadVehicles(); else loadLive(); }
+    catch (e){ msg.textContent = e.message; }
+  };
+  $("#detailBody").replaceChildren(form);
+  if (!$("#detail").open) $("#detail").showModal();
+  setTimeout(() => (isNew ? plate : owner).focus(), 30);
+}
+
+/* ---------- blocked-vehicle alarm ---------- */
+let audio = null, beepTimer = null, beepStop = null;
+function armSound(){ try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch { audio = null; } }
+document.addEventListener("pointerdown", armSound, {once: true});
+function beep(){
+  if (!audio) return;
+  const t = audio.currentTime;
+  [0, .28].forEach((d, i) => {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = "square"; o.frequency.value = i ? 660 : 880;
+    g.gain.setValueAtTime(.0001, t + d); g.gain.exponentialRampToValueAtTime(.18, t + d + .02); g.gain.exponentialRampToValueAtTime(.0001, t + d + .24);
+    o.connect(g).connect(audio.destination); o.start(t + d); o.stop(t + d + .26);
+  });
+}
+function stopAlarm(){ clearInterval(beepTimer); clearTimeout(beepStop); $("#alarm").hidden = true; $("#alarm").replaceChildren(); }
+function raiseAlarm(e){
+  const r = e.registry || {};
+  const pic = (kind, label) => e[`has_${kind}_image`] ? h("img", {src: img(e, kind), alt: label}) : null;
+  const who = [r.owner, CATEGORY_TEXT[r.category], r.department].filter(Boolean).join(" · ");
+  const ack = h("button", {class: "btn primary", type: "button", onclick: stopAlarm}, "Acknowledge");
+  $("#alarm").replaceChildren(h("div", {class: "box"},
+    h("div", {class: "head", id: "alarmTitle"}, "Blocked vehicle at the gate"),
+    h("div", {class: "inner"},
+      h("div", {class: "line1"}, dirEl(e.direction), plateEl(e, "l")),
+      r.certain ? null : h("p", {class: "result bad", style: "margin:0", text: "The plate reading is uncertain. Check the photo before stopping the vehicle."}),
+      h("dl", {class: "kv"}, [["Time", new Date(e.ts * 1000).toLocaleTimeString()], ["Camera", e.camera_id], ["Owner", who || "—"], ["Reason", r.note || "—"]]
+        .flatMap(([k, v]) => [h("dt", {text: k}), h("dd", {text: v})])),
+      (e.has_frame_image || e.has_plate_image) ? h("div", {class: "pics"}, pic("frame", "Full frame"), pic("plate", "Plate crop")) : null,
+      h("div", {class: "actions"}, h("button", {class: "btn", type: "button", onclick: () => { stopAlarm(); openDetail(e.id); }}, "Open details"), ack))));
+  $("#alarm").hidden = false; ack.focus();
+  $("#announce").textContent = `Alarm: blocked vehicle ${fmtPlate(e.plate || e.plate_candidate)}`;
+  clearInterval(beepTimer); clearTimeout(beepStop); beep(); beepTimer = setInterval(beep, 1400);
+  beepStop = setTimeout(() => clearInterval(beepTimer), 30000);
+}
+$("#alarm").addEventListener("keydown", (k) => { if (k.key === "Escape") stopAlarm(); });
 
 /* ---------- settings ---------- */
 $$("#setNav .btn").forEach((b) => b.onclick = () => showSettings(b.dataset.set));
