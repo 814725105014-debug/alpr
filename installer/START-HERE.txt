@@ -1,0 +1,72 @@
+VISION AI - quick start
+=======================
+
+VISION AI reads number plates at the campus gate and keeps an entry and exit log.
+Developed in collaboration with SRM TRP Engineering College, Tiruchirappalli.
+Everything runs on this computer. It needs no internet connection.
+
+
+1. Start it
+-----------
+Double-click "VISION AI" on the desktop (or in the Start menu).
+A small VISION AI window appears and the dashboard opens in your web browser.
+Keep the small window open while the gate is in use. "Stop VISION AI" in that
+window stops the system.
+
+If the browser does not open by itself, click "Open dashboard" in the small window.
+
+
+2. First start: create the administrator
+-----------------------------------------
+The first time, the dashboard asks you to create the administrator account.
+Choose a username and a password of at least 8 characters and keep them safe.
+
+
+3. Add the gate camera
+----------------------
+Settings > Cameras > Add camera.
+- A USB or laptop camera: type its number, usually 0.
+- An IP / CCTV camera: type its address, for example
+  rtsp://user:password@192.168.1.64:554/Streaming/Channels/101
+  (the camera's manual or the installer gives this address).
+- A test video: put the file in the "videos" folder inside the records folder
+  (Start menu > VISION AI > VISION AI records folder) and type its file name.
+Pick how direction is decided: an entry-only lane, an exit-only lane, or a line
+drawn across the road.
+
+
+4. Add people
+-------------
+Settings > Users. Give each guard their own account:
+- security: watch the live screen, search history, see the vehicle list
+- operator: also correct unclear plates and add vehicles to the list
+- admin: everything, including settings, blocking vehicles and deleting
+
+
+5. Registered vehicles
+----------------------
+The Vehicles tab holds the campus vehicle list. Add vehicles one by one, or import a
+CSV file (columns: plate, owner, category, department, phone, vehicle_type, status,
+note, valid_until). Every vehicle at the gate is checked against the list:
+- Registered: the plate is on the list
+- Not registered: the plate is not on the list
+- Pass expired: the vehicle's pass has run out
+- BLOCKED: an administrator blocked the plate; every open dashboard shows an alarm
+  and beeps. A dashed badge with a question mark means the plate reading was
+  uncertain: check the photo before acting.
+
+
+6. Back up your records
+-----------------------
+Everything (database, vehicle photos, logs) is in the records folder:
+Start menu > VISION AI > VISION AI records folder.
+Copy this folder to a pen drive regularly. Uninstalling VISION AI asks before
+deleting it.
+
+
+Good to know
+------------
+- The dashboard is only reachable from this computer. That is deliberate.
+- Plates that the system is not sure about go to the Review tab for a person to
+  confirm. They are never counted as confirmed on their own.
+- If something does not work, the log is in the records folder, in "logs".
